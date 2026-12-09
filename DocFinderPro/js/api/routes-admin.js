@@ -52,9 +52,11 @@
     DF.events.emit('sources:changed'); return { removed: n };
   });
   // must be invoked from a click handler (browser requires a user gesture for folder access / sign-in popups)
-  route('POST', '/admin/sources/{id}/connect', { perm: 'indexing.run', schema: { id: { type: 'uuid', required: true }, pick: { type: 'bool', default: false } } }, async ({ input }) => {
+  route('POST', '/admin/sources/{id}/connect', { perm: 'preview', schema: { id: { type: 'uuid', required: true }, pick: { type: 'bool', default: false } } }, async ({ input }) => {
     const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
     const c = DF.connectors.get(s.type); if (!c.requestAccess) throw err(400, 'This source does not need connecting');
+    // Connecting only lets THIS PC open the files (preview/download). Choosing a different folder changes what is indexed.
+    if (!DF.authz.can('indexing.run') && (input.pick || !DF.shared.isReader())) throw err(403, 'Permission denied: indexing.run');
     const label = await c.requestAccess(s, { pick: input.pick });
     await DF.audit.log('source.connect', { id: s.id, name: s.name, folder: label });
     DF.events.emit('sources:changed'); return { connected: label };
@@ -66,6 +68,7 @@
   });
   route('POST', '/admin/sources/{id}/sync', { perm: 'indexing.run', schema: { id: { type: 'uuid', required: true } } }, async ({ input }) => {
     const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
+    if (DF.shared.isReader()) { const ss = DF.shared.status(); throw err(409, `This PC uses the shared index. Indexing runs on the indexing PC${ss.lock && ss.lock.user ? ' (' + ss.lock.user + ')' : ''}.`); }
     const st = await DF.connectors.statusOf(s);
     if (st.state !== 'online') throw err(409, st.message);
     DF.indexer.enqueue(s.id, DF.auth.current().username);
@@ -158,8 +161,21 @@
     await DF.audit.log('policy.delete', { id: input.id }); return true;
   });
 
+  // ---------- shared workspace (NAS folder) ----------
+  route('GET', '/shared/status', {}, async () => DF.shared.status());
+  route('POST', '/shared/connect', { perm: 'settings.manage', schema: { pick: { type: 'bool', default: false } } }, async ({ input }) => {
+    const r = await DF.shared.connect({ pick: input.pick }); await DF.audit.log('shared.connect', { folder: DF.shared.status().folder, role: r.mode }); return DF.shared.status();
+  });
+  route('POST', '/shared/reconnect', {}, async () => DF.shared.connect({ pick: false }).then(() => DF.shared.status()));
+  route('POST', '/shared/pull', {}, async () => DF.shared.pull());
+  route('POST', '/shared/publish', { perm: 'indexing.run', schema: { full: { type: 'bool', default: false } } }, async ({ input }) => {
+    const r = await DF.shared.publish({ full: input.full }); await DF.audit.log('shared.publish', r); return r;
+  });
+  route('POST', '/shared/takeover', { perm: 'indexing.run' }, async () => { await DF.shared.takeOver(); await DF.audit.log('shared.takeover', {}); return DF.shared.status(); });
+  route('POST', '/shared/disconnect', { perm: 'settings.manage' }, async () => { await DF.shared.disconnect(); await DF.audit.log('shared.disconnect', {}); return true; });
+
   // ---------- settings ----------
-  const SECTIONS = ['indexing', 'metadata', 'classification', 'search', 'security', 'graph', 'ai', 'branding', 'external'];
+  const SECTIONS = ['indexing', 'metadata', 'classification', 'search', 'security', 'graph', 'ai', 'branding', 'shared', 'external'];
   route('GET', '/admin/settings', { perm: 'settings.manage' }, async () => DF.settings.get());
   route('PUT', '/admin/settings/{section}', { perm: 'settings.manage', schema: { section: { type: 'string', required: true, enum: SECTIONS }, value: { type: 'object', required: true } } }, async ({ input }) => {
     const def = DF.DEFAULT_CONFIG[input.section];

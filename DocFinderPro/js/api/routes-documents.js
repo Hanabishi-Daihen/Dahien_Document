@@ -107,7 +107,7 @@
   route('GET', '/documents/{id}', { perm: 'search', access: true, schema: { id: { type: 'uuid', required: true } } }, async (ctx) => {
     const d = await docOr404(ctx, ctx.input.id);
     const fav = (await DF.db.getByIndex('favorites', 'user_id', ctx.user.id)).find(f => f.document_id === d.id) || null;
-    const content = await DF.db.get('document_content', d.id);
+    const content = await DF.shared.content(d.id);
     DF.audit.log('document.view', { document_id: d.id, name: d.name });
     return Object.assign(publicDoc(d, ctx.sourcesById), { favorite: fav, content_preview: content ? content.text.slice(0, 3000) : '', content_method: content ? content.method : null, can_preview: DF.authz.can('preview'), can_download: DF.authz.can('download') });
   });
@@ -131,10 +131,13 @@
   route('GET', '/documents/{id}/preview', { perm: 'preview', access: true, schema: { id: { type: 'uuid', required: true } } }, async (ctx) => {
     const d = await docOr404(ctx, ctx.input.id);
     DF.audit.log('document.preview', { document_id: d.id, name: d.name });
-    const stored = await DF.db.get('document_content', d.id);
+    const stored = await DF.shared.content(d.id);
     let file;
     try { file = await fileOf(ctx, d); }
-    catch (e) { return { kind: 'text', text: stored ? stored.text : '', warning: 'Original file not reachable (' + e.message + '). Showing indexed text.' }; }
+    catch (e) {
+      const src = ctx.sourcesById[d.source_id];
+      return { kind: 'text', text: stored ? stored.text : '', warning: 'Original file not reachable (' + e.message + '). Showing indexed text.', connect_source: e.code === 'needs_connect' && src ? { id: src.id, name: src.name } : null };
+    }
     if (d.file_type === 'pdf') return { kind: 'pdf', url: URL.createObjectURL(new Blob([file], { type: 'application/pdf' })) };
     if (d.file_type === 'image' && ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'].includes(d.ext)) return { kind: 'image', url: URL.createObjectURL(file) };
     if (['xlsx', 'xlsm'].includes(d.ext)) { const x = await DF.extractors.xlsx(await file.arrayBuffer(), { tables: true, maxRows: 300 }); return { kind: 'table', tables: x.tables }; }
@@ -170,7 +173,7 @@
   }
   route('POST', '/documents/compare', { perm: 'preview', access: true, schema: { a: { type: 'uuid', required: true }, b: { type: 'uuid', required: true } } }, async (ctx) => {
     const da = await docOr404(ctx, ctx.input.a), db = await docOr404(ctx, ctx.input.b);
-    const ca = await DF.db.get('document_content', da.id), cb = await DF.db.get('document_content', db.id);
+    const ca = await DF.shared.content(da.id), cb = await DF.shared.content(db.id);
     const norm = (t) => (t || '').replace(/[ \t]+/g, ' ').split(/\n+/).map(x => x.trim()).filter(Boolean).join('\n');
     const diff = diffLines(norm(ca && ca.text), norm(cb && cb.text));
     const fields = ['name', 'revision', 'size', 'modified_at', 'approval_status', 'content_hash', 'page_count', 'owner'];

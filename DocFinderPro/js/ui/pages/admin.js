@@ -44,6 +44,56 @@
   }
 
   const tabs = {
+    async shared(pane) {
+      const s = await UI.call('GET', '/shared/status'); if (!s) return;
+      const canIndex = DF.authz.can('indexing.run');
+      const lock = s.lock || {};
+      const row = (k, v) => `<tr><th class="fw-normal text-muted-2" style="width:220px">${k}</th><td>${v}</td></tr>`;
+      pane.innerHTML = `
+        <div class="row g-3"><div class="col-lg-7"><div class="df-card h-100"><div class="df-card-header"><h6><i class="bi bi-hdd-network"></i> Shared Workspace (NAS)</h6></div><div class="df-card-body">
+          ${s.connected ? `<table class="table table-sm mb-3"><tbody>
+              ${row('Folder', `<b>${esc(s.folder || '-')}</b>${s.readOnly ? ' <span class="badge text-bg-warning">read-only</span>' : ''}`)}
+              ${row('This PC', s.mode === 'publisher' ? '<span class="badge text-bg-primary">Indexing PC</span> indexes the sources and publishes for everyone' : '<span class="badge text-bg-secondary">Reader</span> downloads the published index')}
+              ${row('Index generation', s.generation ? '#' + s.generation : 'not published yet')}
+              ${row('Indexing PC', lock.user ? `${esc(lock.user)} · last seen ${U.timeAgo(lock.heartbeat_at)}` : '-')}
+              ${row('Last update on this PC', s.mode === 'publisher' ? (s.lastPublish ? 'published ' + U.timeAgo(s.lastPublish) : '-') : (s.lastPull ? U.timeAgo(s.lastPull) : '-'))}
+              ${s.busy ? row('Working', `<span class="spinner-border spinner-border-sm"></span> ${esc(s.busy)} ${s.progress ? `${esc(s.progress.what)} ${s.progress.done}/${s.progress.total}` : ''}`) : ''}
+              ${s.error ? row('Last error', `<span class="text-danger">${esc(s.error)}</span>`) : ''}
+              ${s.message ? row('Status', esc(s.message)) : ''}
+            </tbody></table>
+            <div class="d-flex flex-wrap gap-2">
+              <button class="btn btn-outline-primary btn-sm" data-pull><i class="bi bi-cloud-download"></i> Check for updates now</button>
+              ${s.mode === 'publisher' && canIndex ? '<button class="btn btn-primary btn-sm" data-publish><i class="bi bi-cloud-upload"></i> Publish now</button><button class="btn btn-outline-secondary btn-sm" data-full><i class="bi bi-arrow-clockwise"></i> Republish everything</button>' : ''}
+              ${s.mode !== 'publisher' && canIndex ? '<button class="btn btn-outline-warning btn-sm" data-takeover><i class="bi bi-arrow-left-right"></i> Make this PC the indexing PC</button>' : ''}
+              <button class="btn btn-outline-danger btn-sm ms-auto" data-disconnect><i class="bi bi-x-lg"></i> Disconnect</button>
+            </div>`
+          : `<p>Store the search index, users, roles and settings in one folder on the NAS so <b>every PC uses the same index</b> without indexing the file servers again.</p>
+             <ol class="fs-7">
+               <li>Create a folder for DocFinder data on the NAS, e.g. <code>\\\\192.168.0.16\\daihen\\daihen\\Mos\\DocFinderData</code>.</li>
+               <li>Click <b>Connect folder</b> on the PC that will do the indexing (this PC, if it already has the sources). It publishes the current index.</li>
+               <li>On the other PCs open DocFinder and choose <b>Join the company's shared workspace</b> on the first screen (or Connect folder here).</li>
+             </ol>
+             ${s.needsPermission ? `<div class="alert alert-warning py-2 fs-7">Previously connected to <b>${esc(s.folder || '')}</b> — the browser needs your OK again.</div><button class="btn btn-warning" data-reconnect><i class="bi bi-hdd-network"></i> Reconnect</button> ` : ''}
+             <button class="btn btn-primary" data-connect><i class="bi bi-folder2-open"></i> Connect folder…</button>`}
+        </div></div></div>
+        <div class="col-lg-5"><div class="df-card h-100"><div class="df-card-header"><h6><i class="bi bi-info-circle"></i> How it works</h6></div><div class="df-card-body fs-7">
+          <ul class="ps-3 mb-0">
+            <li><b>One indexing PC</b> reads the file servers and writes the index to the NAS after every sync. It does not need to stay on: whenever it is open it catches up.</li>
+            <li><b>Other PCs</b> download only what changed (checked every ${esc(String((DF.settings.get().shared || {}).pollSeconds || 120))} s). Search runs locally, so it stays fast.</li>
+            <li>To open or download a file, each PC needs access to the source folder once (Source Management → Connect).</li>
+            <li>Users, roles, settings, sources and access policies are shared; favorites and search history stay on each PC.</li>
+            <li class="text-warning-emphasis">Anyone who can open the NAS folder can read the index files (they contain text extracted from documents). Give the folder the same Windows permissions as the document shares.</li>
+          </ul></div></div></div></div>`;
+      const act = (sel, fn) => { const b = pane.querySelector(sel); if (b) b.onclick = async () => { b.disabled = true; try { await fn(); } finally { tabs.shared(pane); } }; };
+      act('[data-connect]', async () => { if (await UI.call('POST', '/shared/connect', { pick: true })) UI.toast('Shared workspace connected', 'success'); });
+      act('[data-reconnect]', async () => { if (await UI.call('POST', '/shared/reconnect')) UI.toast('Reconnected', 'success'); });
+      act('[data-pull]', async () => { const r = await UI.call('POST', '/shared/pull'); if (r) UI.toast(r.changed ? `Updated: ${r.files} files` : 'Already up to date', 'success'); });
+      act('[data-publish]', async () => { const r = await UI.call('POST', '/shared/publish'); if (r) UI.toast(`Published generation #${r.generation}`, 'success'); });
+      act('[data-full]', async () => { if (await UI.confirm('Write the whole index to the NAS again? This can take several minutes for large shares.')) { const r = await UI.call('POST', '/shared/publish', { full: true }); if (r) UI.toast(`Published generation #${r.generation}`, 'success'); } });
+      act('[data-takeover]', async () => { if (await UI.confirm('Make this PC the indexing PC? It first downloads all extracted text (can take a while). The other indexing PC must be closed.', { ok: 'Take over' }) && await UI.call('POST', '/shared/takeover')) UI.toast('This PC is now the indexing PC', 'success'); });
+      act('[data-disconnect]', async () => { if (await UI.confirm('Disconnect this PC from the shared workspace? Its local copy of the index stays but will no longer update.', { kind: 'danger', ok: 'Disconnect' })) await UI.call('POST', '/shared/disconnect'); });
+      if (!pane._sharedListen) { pane._sharedListen = true; DF.shell.listen('shared:status', U.debounce(() => { if (pane.isConnected && !pane.querySelector('button:disabled')) tabs.shared(pane); }, 1500)); }
+    },
     async roles(pane) {
       const data = await UI.call('GET', '/admin/roles'); if (!data) return;
       const roles = data.roles, perms = data.permissions;
@@ -232,7 +282,7 @@
   DF.pages.admin = {
     title: 'Admin Panel', perm: ['*'].concat(DF.ADMIN_PERMISSIONS),
     async render(el, p) {
-      const all = [['users', 'Users & Roles', 'bi-people', 'users.manage'], ['roles', 'Roles & Permissions', 'bi-person-lock', '*'], ['policies', 'Access Policies', 'bi-shield-lock', 'policies.manage'], ['settings', 'Settings', 'bi-sliders', 'settings.manage'], ['ai', 'Local AI', 'bi-cpu', 'settings.manage'], ['audit', 'Audit Log', 'bi-journal-text', 'audit.view'], ['backup', 'Backup & Recovery', 'bi-safe', 'backup.manage']];
+      const all = [['users', 'Users & Roles', 'bi-people', 'users.manage'], ['roles', 'Roles & Permissions', 'bi-person-lock', '*'], ['policies', 'Access Policies', 'bi-shield-lock', 'policies.manage'], ['settings', 'Settings', 'bi-sliders', 'settings.manage'], ['ai', 'Local AI', 'bi-cpu', 'settings.manage'], ['audit', 'Audit Log', 'bi-journal-text', 'audit.view'], ['backup', 'Backup & Recovery', 'bi-safe', 'backup.manage'], ['shared', 'Shared Workspace', 'bi-hdd-network', 'settings.manage']];
       const allowed = all.filter(t => DF.authz.can(t[3]));
       if (!allowed.length) { el.innerHTML = UI.empty('bi-shield-lock', 'You do not have permission to view this page.'); return; }
       const tab = allowed.some(t => t[0] === p.tab) ? p.tab : allowed[0][0];

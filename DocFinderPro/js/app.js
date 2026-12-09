@@ -17,7 +17,7 @@
     const min = DF.settings.get().indexing.autoRescanMinutes;
     if (!min) return;
     rescanTimer = setInterval(async () => {
-      if (!DF.auth.current() || !DF.authz.can('indexing.run')) return;
+      if (!DF.auth.current() || !DF.authz.can('indexing.run') || DF.shared.isReader()) return;
       for (const s of await DF.db.getAll('document_sources')) {
         if (!s.enabled) continue;
         const st = await DF.connectors.statusOf(s);
@@ -39,6 +39,7 @@
       await DF.settings.load();
       await DF.roles.load();
       await DF.search.init();
+      await DF.shared.init().catch(e => DF.log.warn('shared', 'Shared workspace not available: ' + e.message));
       DF.ai.schedule();
       scheduleRescan();
       DF.events.on('settings:changed', (s) => { if (s === 'indexing') scheduleRescan(); if (s === 'classification') DF.classifier.reclassifyAll(); });

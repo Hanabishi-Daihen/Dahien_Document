@@ -14,7 +14,7 @@
     document_versions: { keyPath: 'id', indexes: [['document_id', 'document_id']] },
     document_content: { keyPath: 'document_id', indexes: [] },
     document_chunks: { keyPath: 'id', indexes: [['document_id', 'document_id']] },
-    postings: { keyPath: 'term', indexes: [] },                     // full-text inverted index (content)
+    postings: { keyPath: 'term', indexes: [['b', 'b']] },          // full-text inverted index (content); b = shared-file bucket
     doc_terms: { keyPath: 'doc_num', indexes: [] },                 // terms per document (for updates/deletes)
     search_history: { keyPath: 'id', indexes: [['user_id', 'user_id']] },
     saved_searches: { keyPath: 'id', indexes: [['user_id', 'user_id']] },
@@ -35,12 +35,17 @@
     dbp = new Promise((resolve, reject) => {
       if (!('indexedDB' in window)) return reject(new Error('IndexedDB is not supported by this browser'));
       const req = indexedDB.open(DF.APP.dbName, DF.APP.dbVersion);
-      req.onupgradeneeded = () => {
-        const db = req.result;
+      req.onupgradeneeded = (ev) => {
+        const db = req.result, t = req.transaction;
         for (const [name, def] of Object.entries(STORES)) {
-          if (db.objectStoreNames.contains(name)) continue;
-          const os = db.createObjectStore(name, { keyPath: def.keyPath });
-          for (const [iname, kp, opt] of def.indexes) os.createIndex(iname, kp, opt || {});
+          const exists = db.objectStoreNames.contains(name);
+          const os = exists ? t.objectStore(name) : db.createObjectStore(name, { keyPath: def.keyPath });
+          for (const [iname, kp, opt] of def.indexes) if (!os.indexNames.contains(iname)) os.createIndex(iname, kp, opt || {});
+        }
+        // v1 -> v2: tag existing full-text rows with their bucket
+        if (ev.oldVersion >= 1 && ev.oldVersion < 2) {
+          const cur = t.objectStore('postings').openCursor();
+          cur.onsuccess = () => { const c = cur.result; if (!c) return; const row = c.value; if (row.b === undefined) { row.b = DF.util.bucketOf(row.term); c.update(row); } c.continue(); };
         }
       };
       req.onsuccess = () => {

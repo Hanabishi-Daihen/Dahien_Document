@@ -69,6 +69,7 @@
       const ctx = { params, query, body: body || {}, input, user: DF.auth.current() };
       if (r.opts.access) Object.assign(ctx, await accessContext());
       const data = await r.handler(ctx);
+      if (method !== 'GET') DF.events.emit('api:write', { method, path: p, input });
       const ms = Math.round(performance.now() - t0);
       if (ms > 3000) DF.log.warn('api', `${method} ${p} slow: ${ms}ms`);
       return { ok: true, status: 200, data, ms };

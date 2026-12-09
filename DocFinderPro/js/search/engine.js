@@ -101,12 +101,13 @@
       if (!terms.size) return;
       const add = new Map(pendingAdd), del = new Map(pendingDel);
       pendingAdd.clear(); pendingDel.clear(); pendingCount = 0;
+      DF.events.emit('postings:changed', Array.from(terms));
       await DF.db.tx(['postings'], 'readwrite', (t) => new Promise((resolve) => {
         const os = t.objectStore('postings'); let left = terms.size;
         for (const term of terms) {
           const r = os.get(term);
           r.onsuccess = () => {
-            const row = r.result || { term, d: {} };
+            const row = r.result || { term, d: {} }; row.b = DF.util.bucketOf(term);
             const ds = del.get(term); if (ds) for (const n of ds) delete row.d[n];
             const as = add.get(term); if (as) for (const [n, f] of as) row.d[n] = f;
             if (Object.keys(row.d).length) os.put(row); else if (r.result) os.delete(term);
@@ -117,6 +118,7 @@
     },
     async clearAll() {
       await DF.db.clear('postings'); await DF.db.clear('doc_terms');
+      DF.events.emit('postings:changed', null);
       pendingAdd.clear(); pendingDel.clear(); pendingCount = 0;
     }
   };
@@ -322,7 +324,7 @@
       sortItems(items, 'relevance');
       const cand = items.slice(0, 500); const keep = [];
       for (const it of cand) {
-        const c = await DF.db.get('document_content', it.doc.id);
+        const c = await (DF.shared ? DF.shared.content(it.doc.id) : DF.db.get('document_content', it.doc.id));
         const hay = T.normalize((c ? c.text : '') + ' ' + it.doc.name);
         if (pq.phrases.every(ph => hay.includes(T.normalize(ph)))) keep.push(it);
       }
@@ -346,7 +348,7 @@
 
   /** Snippet around the first query hit in stored content. */
   E.snippet = async function (docId, terms, len = 220) {
-    const c = await DF.db.get('document_content', docId);
+    const c = await (DF.shared ? DF.shared.content(docId) : DF.db.get('document_content', docId));
     const text = c ? c.text.replace(/\s+/g, ' ') : '';
     if (!text) return '';
     const low = text.toLowerCase(); let pos = -1;

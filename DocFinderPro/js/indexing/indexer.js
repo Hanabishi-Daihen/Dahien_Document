@@ -35,7 +35,10 @@
       job.stats.unchanged++; return;
     }
     const file = await item.getFile();
-    const needBuf = file.size <= Math.max(cfg.maxExtractBytes, cfg.maxHashBytes);
+    // Files we cannot extract (DWG, images, …) are fingerprinted by size+mtime unless hashing them is enabled:
+    // reading 100k+ CAD files over SMB just to hash them is the slowest part of a large first sync.
+    const extractable = DF.extractors.EXTRACTABLE.has(U.extOf(item.name));
+    const needBuf = (extractable || cfg.hashNonExtractable) && file.size <= Math.max(cfg.maxExtractBytes, cfg.maxHashBytes);
     const buf = needBuf ? await file.arrayBuffer() : null;
     const hash = buf && file.size <= cfg.maxHashBytes ? 'sha256:' + await U.sha256(buf) : `fp:${file.size}:${item.modified_at}`;
     job.stats.bytes += file.size;
@@ -210,6 +213,7 @@
 
   DF.indexer = {
     enqueue(sourceId, triggeredBy = 'manual') {
+      if (DF.shared && DF.shared.isReader()) return Promise.resolve(null);   // the indexing PC of the shared workspace does this
       if ((running && running.job.source_id === sourceId) || queue.some(q => q.sourceId === sourceId)) return Promise.resolve(null);
       return new Promise((resolve) => { queue.push({ sourceId, triggeredBy, resolve }); pump(); });
     },

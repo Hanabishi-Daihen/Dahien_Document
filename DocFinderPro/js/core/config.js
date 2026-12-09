@@ -12,7 +12,8 @@
     version: '1.0.0',
     apiVersion: 'v1',
     dbName: 'docfinder-pro',
-    dbVersion: 1
+    dbVersion: 2,
+    sharedBuckets: 1024                  // full-text index is split into this many files in a shared workspace
   };
 
   DF.DEFAULT_CONFIG = {
@@ -25,7 +26,8 @@
       chunkSize: 1000,
       chunkOverlap: 150,
       maxDepth: 25,
-      autoRescanMinutes: 30,               // 0 = disabled; runs only while the page is open
+      autoRescanMinutes: 180,              // 0 = disabled; runs only while the page is open (large SMB shares: keep >= 120)
+      hashNonExtractable: false,           // true = also read DWG/images/… fully to SHA-256 them (slow on big shares)
       excludePatterns: ['~$*', '*.tmp', '*.temp', 'Thumbs.db', 'desktop.ini', '.DS_Store', '*.lnk', '*.bak'],
       excludeFolders: ['$RECYCLE.BIN', 'System Volume Information', 'node_modules', '.git']
     },
@@ -98,6 +100,13 @@
           name: ['order', 'purchase order', 'po', 'sales order', 'work order', 'production order', 'job order', 'order sheet', 'order confirmation', 'ใบสั่ง', 'ใบสั่งซื้อ', 'ใบสั่งผลิต', 'ใบสั่งงาน'],
           content: ['purchase order', 'sales order', 'order no', 'order number', 'po no', 'order date^0.5', 'delivery date^0.5', 'ใบสั่งซื้อ'] }
       ]
+    },
+
+    // ---------- Shared workspace (index stored as files in a NAS folder, see js/shared/workspace.js) ----------
+    shared: {
+      pollSeconds: 120,                    // how often every PC checks the shared folder for a newer index
+      lockTimeoutMinutes: 10,              // the indexing PC counts as gone after this long without a heartbeat
+      autoPublish: true                    // publish automatically after each indexing job
     },
 
     // ---------- Branding (company logo shown in the header and sign-in screen) ----------

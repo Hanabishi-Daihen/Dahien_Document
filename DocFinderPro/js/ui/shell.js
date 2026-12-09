@@ -45,9 +45,26 @@
           <div class="text-danger fs-7 mb-2" data-err></div>
           <button class="btn btn-primary w-100" type="submit">${setup ? 'Create administrator' : 'Sign in'}</button>
         </form>
+        ${setup ? `<div class="df-or my-3"><span>or</span></div>
+          <button class="btn btn-outline-primary w-100" type="button" data-join><i class="bi bi-hdd-network"></i> Join the company's shared workspace (NAS)</button>
+          <div class="fs-8 text-muted-2 mt-1">Choose the DocFinder data folder on the NAS, e.g. <code>\\192.168.0.16\daihen\daihen\Mos\DocFinderData</code>. Users, roles and the search index come from there.</div>
+          <div class="fs-7 mt-2" data-join-msg></div>` : ''}
         <div class="fs-8 text-muted-2 mt-3">v${esc(DF.APP.version)} · Runs locally in your browser · Internal LAN only</div>
       </div></div></div>`;
     bindLogo();
+    const join = root().querySelector('[data-join]');
+    if (join) join.onclick = async () => {
+      const msg = root().querySelector('[data-join-msg]');
+      const off = DF.events.on('shared:status', (x) => { if (x.progress) msg.innerHTML = `<span class="spinner-border spinner-border-sm"></span> Downloading ${esc(x.progress.what)}: ${x.progress.done} / ${x.progress.total}`; });
+      try {
+        join.disabled = true; msg.textContent = 'Connecting…';
+        await DF.shared.connect({ pick: true });
+        await DF.shared.pull();
+        if (!(await DF.auth.hasAnyUser())) { msg.innerHTML = '<span class="text-danger">This folder has no DocFinder users yet. Ask the administrator to connect the shared workspace on the indexing PC first.</span>'; join.disabled = false; return; }
+        Shell.start();
+      } catch (e) { msg.innerHTML = `<span class="text-danger">${esc(e.message)}</span>`; join.disabled = false; }
+      finally { off(); }
+    };
     const f = root().querySelector('[data-f]');
     f.onsubmit = async (e) => {
       e.preventDefault();
@@ -103,6 +120,7 @@
       <footer class="df-statusbar">
         <span data-ai-bar><i class="bi bi-cpu"></i> AI: disabled</span>
         <span data-idx-bar class="text-truncate" style="max-width:40%"></span>
+        <span data-shared-bar class="text-truncate"></span>
         <span class="df-feat ms-auto"><i class="bi bi-check-circle-fill ok"></i> Full-text Search</span>
         <span class="df-feat"><i class="bi bi-check-circle-fill ok"></i> Revision Tracking</span>
         <span class="df-feat"><i class="bi bi-check-circle-fill ok"></i> Permission Filter</span>
@@ -159,6 +177,16 @@
     else el.innerHTML = '';
   }
 
+  function renderSharedStatus() {
+    const el = document.querySelector('[data-shared-bar]'); if (!el || !DF.shared) return;
+    const s = DF.shared.status();
+    if (s.needsPermission && !s.connected) { el.innerHTML = `<button class="btn btn-warning btn-sm py-0" data-shared-reconnect><i class="bi bi-hdd-network"></i> Reconnect shared index</button>`; el.querySelector('button').onclick = async () => { if (await UI.call('POST', '/shared/reconnect')) UI.toast('Shared index connected', 'success'); renderSharedStatus(); }; return; }
+    if (!s.connected) { el.innerHTML = ''; return; }
+    const what = s.busy ? `<span class="spinner-border spinner-border-sm"></span> ${s.busy === 'publishing' ? 'Publishing' : 'Updating'} shared index${s.progress ? ` ${s.progress.done}/${s.progress.total}` : ''}`
+      : `<i class="bi bi-hdd-network${s.error ? ' text-warning' : ' ok'}"></i> Shared index${s.generation ? ' #' + s.generation : ''} · ${s.mode === 'publisher' ? 'this PC publishes' : 'read from NAS'}${s.error ? ' · ' + esc(s.error) : ''}`;
+    el.innerHTML = `<a href="#/admin?tab=shared" class="text-reset text-decoration-none">${what}</a>`;
+  }
+
   // ---------------- Router ----------------
   let current = null;
   let cleanups = [];            // page-scoped resources (event listeners, blob URLs)
@@ -172,7 +200,7 @@
     return { page: parts[0] || 'home', arg: parts[1] ? decodeURIComponent(parts[1]) : null, params: Object.fromEntries(new URLSearchParams(qs || '')) };
   }
   async function route() {
-    if (!DF.auth.current()) return;
+    if (!DF.auth.current() || !el()) return; // login or setup screen is showing
     const r = parseHash();
     const page = DF.pages[r.page] || DF.pages.home;
     document.body.classList.remove('df-nav-open');
@@ -217,7 +245,7 @@
       const me = await UI.call('GET', '/auth/me');
       runCleanups(); visited.length = 0;
       layout(me);
-      refreshBadges(); renderAiStatus(DF.ai.state()); renderIndexStatus(DF.indexer.status().running);
+      refreshBadges(); renderAiStatus(DF.ai.state()); renderIndexStatus(DF.indexer.status().running); renderSharedStatus();
       route();
     }
   };
@@ -227,6 +255,8 @@
   DF.events.on('ai:status', renderAiStatus);
   DF.events.on('indexing:progress', renderIndexStatus);
   DF.events.on('indexing:done', () => renderIndexStatus(null));
+  DF.events.on('shared:status', U.debounce(renderSharedStatus, 200));
+  DF.events.on('shared:role', () => { if (DF.auth.current()) Shell.start(); });
   DF.events.on('auth:required', () => { if (!DF.auth.current()) Shell.start(); });
   ['click', 'keydown'].forEach(ev => document.addEventListener(ev, U.debounce(() => DF.auth.current() && DF.auth.touch(), 1000), { passive: true }));
 

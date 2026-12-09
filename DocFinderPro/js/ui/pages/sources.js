@@ -57,10 +57,11 @@
     async render(el) {
       const [sources, connectors] = await Promise.all([UI.call('GET', '/admin/sources'), UI.call('GET', '/admin/connectors')]);
       if (!sources) return;
-      const isAdmin = DF.authz.can('sources.manage'), canRun = DF.authz.can('indexing.run');
+      const isAdmin = DF.authz.can('sources.manage'), reader = DF.shared.isReader(), canRun = DF.authz.can('indexing.run') && !reader, canConnect = canRun || (reader && DF.authz.can('preview'));
       el.innerHTML = `
         <div class="d-flex align-items-center mb-3 flex-wrap gap-2"><h1 class="df-page-title">Source Management</h1>
           ${isAdmin ? '<button class="btn btn-primary ms-auto" data-add><i class="bi bi-plus-lg"></i> Add source</button>' : ''}</div>
+        ${reader ? `<div class="alert alert-info py-2 fs-7"><i class="bi bi-hdd-network"></i> This PC uses the <b>shared index</b> from the NAS. Sources are indexed on the indexing PC${DF.shared.status().lock && DF.shared.status().lock.user ? ' (' + esc(DF.shared.status().lock.user) + ')' : ''}. Use <b>Connect</b> only to let this PC open the files.</div>` : ''}
         ${!DF.localFolder.fsSupported ? '<div class="alert alert-warning">This browser does not support persistent folder access. Use Microsoft Edge or Google Chrome, or the “Folder Snapshot” source type.</div>' : ''}
         <div class="row g-3">${sources.length ? sources.map(s => `
           <div class="col-xl-6"><div class="df-card h-100"><div class="df-card-header"><i class="bi ${UI.sourceIcon(s.type)} fs-4 text-primary"></i><div class="min-w-0"><h6 class="text-truncate">${esc(s.name)}</h6><div class="fs-8 text-muted-2">${esc((connectors.find(c => c.type === s.type) || {}).label || s.type)}${s.location ? ' · ' + esc(s.location) : ''}</div></div>
@@ -72,7 +73,7 @@
               ${s.last_error ? `<div class="text-danger mt-1"><i class="bi bi-exclamation-triangle"></i> ${esc(s.last_error)}</div>` : ''}
               <div class="d-flex flex-wrap gap-2 mt-3">
                 ${canRun && s.type === 'upload' ? `<label class="btn btn-sm btn-outline-primary mb-0"><i class="bi bi-folder2-open"></i> Select folder<input type="file" webkitdirectory multiple hidden data-snap="${esc(s.id)}"></label>` : ''}
-                ${canRun && s.type !== 'upload' && s.status.state !== 'online' && s.status.state !== 'disabled' ? `<button class="btn btn-sm btn-primary" data-connect="${esc(s.id)}"><i class="bi bi-plug"></i> Connect</button>` : ''}
+                ${canConnect && s.type !== 'upload' && s.status.state !== 'online' && s.status.state !== 'disabled' ? `<button class="btn btn-sm btn-primary" data-connect="${esc(s.id)}"><i class="bi bi-plug"></i> Connect</button>` : ''}
                 ${canRun && ['local', 'network'].includes(s.type) ? `<button class="btn btn-sm btn-outline-secondary" data-pick="${esc(s.id)}"><i class="bi bi-folder2-open"></i> Change folder</button>` : ''}
                 ${canRun ? `<button class="btn btn-sm btn-outline-primary" data-sync="${esc(s.id)}" ${s.status.state === 'online' ? '' : 'disabled'}><i class="bi bi-arrow-repeat"></i> Sync now</button>` : ''}
                 ${isAdmin ? `<button class="btn btn-sm btn-outline-secondary" data-access="${esc(s.id)}"><i class="bi bi-shield-lock"></i> Access</button>

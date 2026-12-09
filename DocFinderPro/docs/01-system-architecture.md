@@ -79,5 +79,18 @@ flowchart LR
 | OCR / CAD metadata | ภาพและ DWG index เฉพาะ metadata (DXF อ่านข้อความได้) | Phase 3: OCR (Tesseract ภาษาไทย) บน Master PC |
 | วันที่สร้างไฟล์ local | Browser อ่าน created date ของไฟล์ไม่ได้ | ใช้ค่าจาก metadata Office/PDF, หรือ Graph (SharePoint) |
 
+## 4.1 Shared Workspace (หลายเครื่องใช้ index เดียวกัน)
+```
+[Indexing PC] --อ่าน--> \\file servers
+      |  publish (เฉพาะส่วนที่เปลี่ยน, manifest เขียนท้ายสุด)
+      v
+ \\NAS\DocFinderData  (ไฟล์ JSON: manifest, lock, config, docs, content, postings, audit)
+      ^  pull ทุก 120 วินาที (เฉพาะไฟล์ที่ generation เปลี่ยน)
+[Reader PCs] -> IndexedDB ในเครื่อง -> ค้นหาในเครื่อง
+```
+* ไม่มี server process — NAS เก็บไฟล์อย่างเดียว; เครื่อง Indexing ไม่ต้องเปิดตลอด
+* Lease lock + heartbeat กันเครื่อง Indexing ซ้อนกัน; config แยกเป็นส่วน (last writer wins ต่อส่วน)
+* โค้ด: `js/shared/workspace.js` (`DF.shared`)
+
 ## 5. Hardware
 ไม่สมมติ hardware เพิ่ม Phase 1 ใช้ CPU/RAM ของ browser เท่านั้น ส่วน AI (Phase 3) ออกแบบให้รันบน Master PC (i7, RAM 16GB, RTX 5060 Ti 16GB) ผ่าน queue ทีละ 1 request และ timeout — รายละเอียดใน `08-ai-readiness.md`

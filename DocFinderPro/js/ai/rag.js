@@ -30,7 +30,8 @@
     const scored = [];
     for (const d of docs) {
       if (!canAccess(d)) continue;                       // permission check BEFORE content enters the prompt
-      const chunks = await DF.db.getByIndex('document_chunks', 'document_id', d.id);
+      let chunks = await DF.db.getByIndex('document_chunks', 'document_id', d.id);
+      if (!chunks.length && DF.shared.isReader()) { const c = await DF.shared.content(d.id); if (c) chunks = DF.metadata.chunk({ text: c.text }, d.id); }
       for (const c of chunks) {
         const toks = T.tokenize(c.text); let hit = 0;
         for (const t of toks) if (terms.has(t)) hit++;

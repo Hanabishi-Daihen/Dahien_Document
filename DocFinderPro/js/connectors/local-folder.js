@@ -90,10 +90,11 @@
     },
     async getFile(source, doc) {
       const h = await getHandle(source);
-      if (!h) throw new Error('Source folder not configured');
+      const needs = (m) => Object.assign(new Error(m), { code: 'needs_connect' });
+      if (!h) throw needs(`This PC has not been given access to the folder of "${source.name}" yet`);
       if ((await h.queryPermission({ mode: 'read' })) !== 'granted') {
-        const p = await h.requestPermission({ mode: 'read' });
-        if (p !== 'granted') throw new Error('Read permission not granted for this source');
+        const p = await h.requestPermission({ mode: 'read' }).catch(() => 'prompt');
+        if (p !== 'granted') throw needs(`Read permission for "${source.name}" has not been granted on this PC`);
       }
       return resolveFile(h, doc.path);
     }

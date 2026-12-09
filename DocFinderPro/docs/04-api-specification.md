@@ -87,3 +87,20 @@ Permission: `search`, `preview`, `download`, `ai.use`, `sources.view`, `indexing
 | DELETE | /api/v1/admin/roles/{key} | * | Custom roles only; 409 if assigned to users |
 
 Admin endpoints now use granular permissions: `sources.manage`, `indexing.rebuild`, `users.manage`, `policies.manage`, `settings.manage`, `backup.manage` (restore stays `*`).
+
+## Shared workspace
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| GET | /api/v1/shared/status | authenticated | mode (publisher/reader), generation, lock, busy, error |
+| POST | /api/v1/shared/connect | settings.manage | Opens folder picker; empty folder → this PC becomes publisher |
+| POST | /api/v1/shared/reconnect | authenticated | Re-grant browser permission to the stored folder |
+| POST | /api/v1/shared/pull | authenticated | Download changed files → `{ changed, files }` |
+| POST | /api/v1/shared/publish | indexing.run | `{ full? }` publisher only |
+| POST | /api/v1/shared/takeover | indexing.run | 409 while the current lock is fresh |
+| POST | /api/v1/shared/disconnect | settings.manage | Local index is kept |
+
+On reader PCs `POST /admin/sources/{id}/sync` returns 409.
+
+### NAS folder layout
+`manifest.json` (written last) · `lock.json` (lease + heartbeat) · `config.json` (users, sources, policies, departments, settings, roles — each with a generation counter) · `data/docs/*.json` (2000 docs per file) · `data/content/*.json` (100 per file, lazy) · `data/postings/*.json` (1024 hash buckets) · `data/notifications.json` · `audit/<client>.json`

@@ -112,6 +112,7 @@
   let running = null;
   function reclassifyAll(force = false) {
     if (running) return running;
+    if (DF.shared && DF.shared.isReader()) return Promise.resolve(0);   // readers receive classified documents from the indexing PC
     running = (async () => {
       const sig = signature(); let n = 0, checked = 0;
       for (const d of DF.search.allDocs()) {

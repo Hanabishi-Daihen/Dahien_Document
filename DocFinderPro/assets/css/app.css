@@ -164,3 +164,7 @@ mark { background: #fff3bf; padding: 0 1px; border-radius: 2px; }
 .df-brand-has-logo .df-brand-text { min-width: 0; white-space: nowrap; }
 .df-brand-has-logo .df-brand-name { font-size: 1.02rem; }
 .df-brand-has-logo .df-brand-sub { display: none; }
+
+/* "or" divider on the sign-in card */
+.df-or { display: flex; align-items: center; gap: .6rem; color: var(--df-muted); font-size: .8rem; }
+.df-or::before, .df-or::after { content: ''; flex: 1; border-top: 1px solid var(--df-border); }

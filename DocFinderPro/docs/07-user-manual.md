@@ -91,3 +91,19 @@ Administrator กำหนดสิทธิ์ของแต่ละ Role ไ
 - เฉพาะ Administrator เท่านั้นที่แก้ไข Role และ Restore backup ได้
 - ผู้ที่มีสิทธิ์ `users.manage` ไม่สามารถเพิ่มสิทธิ์ให้ตัวเอง หรือแก้ไขบัญชีที่มีสิทธิ์สูงกว่าตัวเองได้
 - ทุกการเปลี่ยนแปลงถูกบันทึกใน Audit Log (`role.create`, `role.update`, `role.reset`, `role.delete`)
+
+## Shared Workspace (Admin Panel → Shared Workspace)
+
+ใช้ index ชุดเดียวกันทุกเครื่องผ่านโฟลเดอร์บน NAS (ดูขั้นตอนติดตั้งใน `06-deployment-guide.md` วิธี C)
+
+| ปุ่ม | ใช้เมื่อ |
+|---|---|
+| Connect shared folder | ครั้งแรกบนเครื่อง Indexing (โฟลเดอร์ว่าง) หรือเชื่อมเครื่องอื่นเข้ากับโฟลเดอร์ที่มีข้อมูลแล้ว |
+| Check for updates now | Reader: ดึงการเปลี่ยนแปลงล่าสุดทันที (ปกติทำอัตโนมัติทุก 120 วินาที) |
+| Publish now / Republish everything | Indexing PC: ส่งการเปลี่ยนแปลงขึ้น NAS ทันที / เขียนใหม่ทั้งหมด |
+| Make this PC the indexing PC | ย้ายหน้าที่ Index มาเครื่องนี้ (ทำได้เมื่อเครื่องเดิมไม่ได้ทำงานเกิน 10 นาที) |
+| Reconnect shared index (แถบล่าง) | Browser ขอยืนยันสิทธิ์เข้าโฟลเดอร์ NAS อีกครั้งหลังเปิดใหม่ |
+
+* บนเครื่อง Reader ปุ่ม Sync / Rebuild จะไม่แสดง — การ Index ทำบนเครื่อง Indexing เท่านั้น
+* ถ้า Preview แสดง "Allow this PC to open files from …" ให้กดปุ่มนั้นหนึ่งครั้งเพื่อให้เครื่องนี้เปิดไฟล์ต้นฉบับได้
+* Audit Log ของทุกเครื่องถูกรวมไว้ (รายการจากเครื่องอื่นแสดงชื่อเครื่องต้นทาง)

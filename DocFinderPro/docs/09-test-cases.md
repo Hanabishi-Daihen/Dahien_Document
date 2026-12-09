@@ -72,3 +72,17 @@ node tests/e2e.test.js
 | 13.6 | Reload page | Role changes persist |
 | 13.7 | "Team Lead" with users.manage creates an admin / resets admin password | 403 (no privilege escalation); creating a Viewer works |
 | 13.8 | Reset Viewer | Back to `search` only |
+
+## 14. Shared workspace on a NAS folder (automated, §14 — two browser profiles + a real folder)
+
+| # | Case | Expected |
+|---|------|----------|
+| 14.1 | First PC connects an empty folder | Becomes indexing PC; writes manifest, config, docs, 1024 postings files |
+| 14.2 | New PC opens app | Setup screen offers "Join the shared workspace" |
+| 14.3 | Join + pull | Users available, login works without local setup |
+| 14.4 | Same query on both PCs | Same total; snippets and preview text fetched on demand |
+| 14.5 | Reader starts Sync / takeover while lock is fresh | 409 |
+| 14.6 | Role edited on PC A | PC B sees it after pull |
+| 14.7 | Change one document, publish | Generation +1; reader downloads only a few files and finds the new text |
+| 14.8 | Reader previews a document | PC A sees the audit entry (`remote_client`) |
+| 14.9 | Shared Workspace tab on reader | Shows "Reader" |

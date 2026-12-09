@@ -29,6 +29,36 @@ Microsoft sign-in (MSAL) ใช้ไม่ได้จาก `file://` ต้�
 4. Source Management → Add source → SharePoint (ใส่ Site URL + Library) หรือ OneDrive → Connect (popup sign-in)
 * Graph คืนเฉพาะไฟล์ที่ผู้ใช้มีสิทธิ์ → Permission ตรวจโดย M365, Sync ใช้ delta query
 
+## วิธี C — Shared Workspace บน NAS (แนะนำเมื่อมีหลายเครื่อง / หลาย Share)
+ใช้เมื่อมีผู้ใช้หลายคน (เช่น 5–10 คน) และไฟล์จำนวนมาก (หลายแสนไฟล์) — **Index ครั้งเดียว ทุกเครื่องใช้ร่วมกัน** ไม่ต้องมี server process ใด ๆ, NAS ทำหน้าที่เก็บไฟล์อย่างเดียว
+
+**โครงสร้างที่แนะนำ** (ตัวอย่าง `\\192.168.0.16\daihen\daihen\Mos`)
+```
+Mos\
+  DocFinderPro\      ← โปรแกรม (ผู้ใช้ทั่วไปอ่านอย่างเดียว)
+  DocFinderData\     ← Shared index (เครื่อง Indexing ต้องเขียนได้, เครื่องอื่นอ่านได้ก็พอ*)
+```
+\* เครื่อง Reader เขียนไฟล์ `audit/<เครื่อง>.json` และ `config.json` (เมื่อ Admin แก้ค่าจากเครื่องนั้น) — ถ้าให้สิทธิ์อ่านอย่างเดียว ระบบยังค้นหาได้ แต่ Audit จากเครื่องนั้นจะไม่ถูกรวม
+
+**ขั้นตอน**
+1. สร้างโฟลเดอร์ว่าง `DocFinderData` บน NAS และกำหนดสิทธิ์ Windows ให้เท่ากับสิทธิ์ของ Share เอกสาร (ไฟล์ index มีข้อความที่ดึงจากเอกสาร)
+2. **เครื่อง Indexing (เครื่องเดียว):** เปิด `index.html` → สร้าง Admin → Source Management เพิ่ม Share ต่าง ๆ → Admin Panel → **Shared Workspace → Connect shared folder** → เลือก `DocFinderData` → ระบบอัปโหลด users/roles/settings/sources และ index ทั้งหมด
+3. **เครื่องอื่น ๆ:** เปิด `index.html` → หน้าแรกกด **Join the company's shared workspace (NAS)** → เลือก `DocFinderData` → รอดาวน์โหลดครั้งแรก → Login ด้วยบัญชีเดียวกับที่ Admin สร้าง
+4. ทุกเครื่อง (ครั้งเดียว): Source Management → **Connect** แต่ละ Share เพื่อให้ Preview/Download ไฟล์ต้นฉบับได้ (ค้นหาได้ทันทีโดยไม่ต้อง Connect)
+
+**การทำงาน**
+* เครื่อง Indexing เขียน index ลง NAS หลัง Sync ทุกครั้ง (อัปโหลดเฉพาะส่วนที่เปลี่ยน) — **ไม่ต้องเปิดค้าง** เปิดเมื่อไรก็ Sync ต่อจากเดิม
+* เครื่อง Reader ตรวจ `manifest.json` ทุก 120 วินาที (`Settings → shared.pollSeconds`) และดาวน์โหลดเฉพาะไฟล์ที่เปลี่ยน; การค้นหาทำในเครื่อง จึงเร็วเท่าเดิม
+* ข้อความเต็มของเอกสาร (สำหรับ snippet/preview) ดาวน์โหลดเมื่อจำเป็นเท่านั้น
+* Lock (`lock.json`) ป้องกันการมีเครื่อง Indexing สองเครื่อง — ถ้าเครื่องเดิมไม่ได้ส่ง heartbeat เกิน 10 นาที กด **Make this PC the indexing PC** บนเครื่องใหม่ได้
+* Users / Roles / Settings / Sources / Access policies ใช้ร่วมกัน (แก้จากเครื่องไหนก็ได้; ถ้าแก้ส่วนเดียวกันพร้อมกัน ค่าที่บันทึกทีหลังชนะ) — Favorites, Saved searches และประวัติค้นหาอยู่ในแต่ละเครื่อง
+
+**ข้อควรทราบ**
+* ทดสอบกับโฟลเดอร์โปรเจกต์เดียวก่อน แล้วค่อยเพิ่ม Share ทั้งหมด
+* การดาวน์โหลดครั้งแรกบนเครื่อง Reader ขึ้นกับความเร็วเครือข่าย (index ~150k ไฟล์ประมาณหลายร้อย MB)
+* ไฟล์ `.dwg` และไฟล์ที่ดึงข้อความไม่ได้ จะไม่ถูกอ่านทั้งไฟล์อีกต่อไป (ใช้ชื่อ/ขนาด/วันที่) — เปิด `indexing.hashNonExtractable` ถ้าต้องการตรวจไฟล์ซ้ำด้วย hash
+* Auto rescan ค่าเริ่มต้นทุก 180 นาที (`indexing.autoRescanMinutes`)
+
 ## Content-Security-Policy
 `index.html` กำหนด CSP: script เฉพาะไฟล์ในโฟลเดอร์, เชื่อมต่อได้เฉพาะ localhost, Graph/SharePoint และพอร์ต 11434 / 8080 (Ollama / llama.cpp) ถ้าเปลี่ยน host/พอร์ต AI ให้แก้ `connect-src` ใน `index.html`
 

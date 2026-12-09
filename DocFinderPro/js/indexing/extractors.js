@@ -138,10 +138,14 @@
     return { text: out.join('\n'), pages: null, meta: {}, method: 'dxf text entities' };
   }
 
+  /** File extensions whose text this module can extract. Others are indexed by metadata only, WITHOUT reading the file. */
+  const EXTRACTABLE = new Set(['pdf', 'docx', 'docm', 'xlsx', 'xlsm', 'pptx', 'dxf', 'txt', 'csv', 'md', 'log', 'json', 'xml', 'ini', 'cfg', 'tsv', 'html', 'htm']);
+
   /** Extract from a File/Blob. Never throws: failures return method 'error'. */
   async function extract(file, name, opts = {}) {
     const ext = U.extOf(name);
     const cfg = DF.settings.get().indexing;
+    if (!EXTRACTABLE.has(ext)) return { text: '', pages: null, meta: {}, method: 'metadata-only' };
     if (file.size > cfg.maxExtractBytes) return { text: '', pages: null, meta: {}, method: 'metadata-only (file too large)' };
     try {
       const buf = opts.buffer || await file.arrayBuffer();
@@ -167,5 +171,5 @@
     }
   }
 
-  DF.extractors = { extract, xlsx, decodeText, stripTags, pdfDate };
+  DF.extractors = { EXTRACTABLE, extract, xlsx, decodeText, stripTags, pdfDate };
 })();

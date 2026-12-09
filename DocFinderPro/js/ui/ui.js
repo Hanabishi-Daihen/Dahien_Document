@@ -154,7 +154,7 @@
 
   UI.renderPreview = (container, p) => {
     if (!p) { container.innerHTML = '<div class="df-empty"><i class="bi bi-exclamation-circle"></i>Preview unavailable</div>'; return; }
-    const warn = p.warning ? `<div class="alert alert-warning py-2">${esc(p.warning)}</div>` : '';
+    const warn = p.warning ? `<div class="alert alert-warning py-2">${esc(p.warning)}${p.connect_source ? `<div class="mt-2"><button class="btn btn-sm btn-warning" data-connect-src="${esc(p.connect_source.id)}"><i class="bi bi-plug"></i> Allow this PC to open files from "${esc(p.connect_source.name)}"</button> <span class="fs-8">Select the same folder once (e.g. the \\\\server\\share path).</span></div>` : ''}</div>` : '';
     const note = p.note ? `<div class="alert alert-info py-2">${esc(p.note)}</div>` : '';
     if (p.kind === 'pdf') container.innerHTML = `<iframe class="df-preview-frame" src="${p.url}" title="PDF preview"></iframe>`;
     else if (p.kind === 'image') container.innerHTML = `<div class="text-center"><img src="${p.url}" class="img-fluid border rounded" alt="Preview"></div>`;
@@ -174,8 +174,13 @@
     });
     d.el.querySelector('[data-dl]').onclick = () => UI.download(id);
     const pv = d.el.querySelector('[data-pv]');
-    const p = await UI.call('GET', `/documents/${id}/preview`);
-    UI.renderPreview(pv, p);
+    const load = async () => {
+      const p = await UI.call('GET', `/documents/${id}/preview`);
+      UI.renderPreview(pv, p);
+      const cb = pv.querySelector('[data-connect-src]');
+      if (cb) cb.onclick = async () => { if (await UI.call('POST', `/admin/sources/${cb.dataset.connectSrc}/connect`, {})) { UI.toast('Folder connected on this PC', 'success'); load(); } };
+    };
+    await load();
     d.el.addEventListener('df:closed', () => { if (pv._revoke) URL.revokeObjectURL(pv._revoke); });
   };
 

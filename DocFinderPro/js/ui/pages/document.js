@@ -83,6 +83,8 @@
           const p = await UI.call('GET', `/documents/${d.id}/preview`);
           UI.renderPreview(pane, p);
           if (pane._revoke) { const url = pane._revoke; pane._revoke = null; DF.shell.onLeave(() => URL.revokeObjectURL(url)); }
+          const cb = pane.querySelector('[data-connect-src]');
+          if (cb) cb.onclick = async () => { if (await UI.call('POST', `/admin/sources/${cb.dataset.connectSrc}/connect`, {})) { UI.toast('Folder connected on this PC', 'success'); panes.preview(); } };
         },
         revisions: async () => {
           const r = await UI.call('GET', `/documents/${d.id}/versions`); if (!r) return;

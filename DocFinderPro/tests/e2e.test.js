@@ -293,6 +293,73 @@ os.remove(os.path.join(root,'HR/Salary/Salary_2025.csv'))`]);
   const rsRole = await api('POST', '/admin/roles/viewer/reset');
   check('built-in role can be reset to defaults', rsRole.ok && (await page.evaluate(() => DF.ROLES.viewer.permissions.join(','))) === 'search');
   await page.goto(base + '#/home'); await page.waitForTimeout(300);
+
+  console.log('14. Shared workspace on a NAS folder (indexing PC + reader PC)');
+  const nas = path.join(work, 'nas');
+  fs.mkdirSync(nas, { recursive: true });
+  const nasFns = {
+    nasRead: (p) => { const f = path.join(nas, p); return fs.existsSync(f) ? { text: fs.readFileSync(f, 'utf8'), modified: fs.statSync(f).mtimeMs } : null; },
+    nasWrite: (p, t) => { const f = path.join(nas, p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.tmp', t); fs.renameSync(f + '.tmp', f); return true; },
+    nasList: (d) => { const f = path.join(nas, d); return fs.existsSync(f) ? fs.readdirSync(f).filter(n => fs.statSync(path.join(f, n)).isFile()) : []; }
+  };
+  const useNas = async (pg) => {
+    for (const [k, fn] of Object.entries(nasFns)) await pg.exposeFunction(k, fn).catch(() => {});
+    return pg.evaluate(() => DF.shared.attachAdapter({ name: 'DocFinderData', read: (p) => window.nasRead(p), write: (p, t) => window.nasWrite(p, t), list: (d) => window.nasList(d) }).then(s => s.mode));
+  };
+  const waitShared = (pg, minGen = 1) => pg.waitForFunction((g) => { const s = DF.shared.status(); return s.generation >= g && !s.busy; }, minGen, { timeout: 120000 });
+  const roleA = await useNas(page);
+  await waitShared(page);
+  const nFiles = (d) => fs.readdirSync(path.join(nas, d)).length;
+  check('first PC on an empty folder becomes the indexing PC and publishes', roleA === 'publisher' && fs.existsSync(path.join(nas, 'manifest.json')) && nFiles('data/postings') === 1024 && nFiles('data/docs') >= 1 && fs.existsSync(path.join(nas, 'config.json')), { roleA, files: fs.readdirSync(nas) });
+
+  const ctxB = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const pageB = await ctxB.newPage();
+  pageB.on('pageerror', e => errors.push('B: ' + e.message));
+  await pageB.goto(base + '#/home'); await pageB.waitForSelector('[data-join]');
+  check('a new PC offers "Join the shared workspace" on the first screen', true);
+  const roleB = await useNas(pageB);
+  await pageB.evaluate(() => DF.shared.pull());
+  const apiB = (method, p, body) => pageB.evaluate(([m, p, b]) => DF.api.request(m, p, b), [method, p, body]);
+  check('reader PC gets users from the NAS (no local setup needed)', roleB === 'reader' && await pageB.evaluate(() => DF.auth.hasAnyUser()), roleB);
+  const lb = await apiB('POST', '/auth/login', { username: 'admin', password: 'Admin12345' });
+  const sA = await search('control wiring'), sB = (await apiB('GET', '/search?q=' + encodeURIComponent('control wiring'))).data;
+  check('reader finds exactly the same documents as the indexing PC', lb.ok && sB && sB.total === sA.total && sB.total > 0, { a: sA.total, b: sB && sB.total, err: lb.error });
+  check('reader shows text snippets fetched on demand from the NAS', sB && sB.items.some(i => i.snippet && /wiring/i.test(i.snippet)), sB && sB.items.map(i => i.snippet));
+  const pvB = await apiB('GET', `/documents/${sB.items[0].id}/preview`);
+  check('reader preview falls back to the shared extracted text', pvB.ok && pvB.data.kind === "text" && /wiring/i.test(pvB.data.text), pvB.data);
+  const syncB = await apiB('POST', `/admin/sources/${sB.items[0].source_id}/sync`);
+  check('reader PC cannot start indexing (only the indexing PC does)', syncB.status === 409, syncB.error);
+  const takeB = await apiB('POST', '/shared/takeover');
+  check('reader cannot take over while the indexing PC is active', takeB.status === 409, takeB.error);
+
+  await api('PUT', '/admin/roles/viewer', { label: 'Viewer (metadata only)', permissions: ['search', 'preview'] });
+  await page.waitForTimeout(1500);
+  await pageB.evaluate(() => DF.shared.pull());
+  check('role changes made on one PC reach the other PCs', await pageB.evaluate(() => DF.ROLES.viewer.permissions.includes('preview')));
+  await api('POST', '/admin/roles/viewer/reset');
+
+  const gen0 = await page.evaluate(() => DF.shared.status().generation);
+  await page.evaluate(async () => {
+    const d = DF.search.allDocs().find(x => /Panel_Layout_Rev_C/.test(x.name));
+    d.tags = ['zz-shared-tag']; await DF.db.put('documents', d); DF.search.upsertDoc(d);
+    await DF.search.setContent(d.doc_num, 'zebracornshared appears only here');
+    await DF.search.flush();
+    await DF.shared.publish();
+  });
+  const genA = await page.evaluate(() => DF.shared.status().generation);
+  const changedFiles = await pageB.evaluate(() => DF.shared.pull().then(r => r.files));
+  const zB = (await apiB('GET', '/search?q=zebracornshared')).data;
+  check('incremental publish: readers download only the changed files', genA === gen0 + 1 && changedFiles > 0 && changedFiles < 20 && zB.total === 1, { gen0, genA, changedFiles, total: zB && zB.total });
+
+  await page.evaluate(() => DF.shared.pull());
+  const remoteAudit = await page.evaluate(() => DF.db.getAll('audit_logs').then(a => a.filter(x => x.remote_client && x.action === 'document.preview').length));
+  check('audit entries from other PCs are visible to auditors', remoteAudit >= 1, remoteAudit);
+  check('reader PC never re-indexes', await pageB.evaluate(() => DF.indexer.enqueue('x').then(r => r === null)));
+  await pageB.evaluate(() => { location.hash = '#/admin?tab=shared'; DF.shell.start(); }); await pageB.waitForSelector('[data-pull]');
+  check('Shared Workspace tab shows this PC as a reader', await pageB.evaluate(() => /Reader/.test(document.querySelector('[data-pane]').textContent)));
+  if (SHOTS) await pageB.screenshot({ path: path.join(SHOTS, 'shared-reader.png') });
+  await ctxB.close();
+  await page.evaluate(() => DF.shared.disconnect());
   check('no uncaught page errors', errors.filter(e => !/favicon|ERR_FILE_NOT_FOUND|localhost:9|ERR_UNSAFE_PORT/.test(e)).length === 0, errors);
   await browser.close();
   console.log(`\n${passed} passed, ${failed} failed`);
