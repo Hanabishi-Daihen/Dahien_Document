@@ -1,0 +1,216 @@
+/* End-to-end test for DocFinder Pro (runs the real index.html from file:// in Chromium).
+ * Usage:  node tests/e2e.test.js [screenshotDir]
+ * Requires: Node 18+, Playwright with Chromium, Python 3 (to generate sample documents). */
+const { chromium } = require('playwright');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { execFileSync } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const SHOTS = process.argv[2] || null;
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'df-e2e-'));
+const samples = path.join(work, 'samples');
+execFileSync('python3', [path.join(__dirname, 'make_samples.py'), samples]);
+
+let passed = 0, failed = 0;
+function check(name, cond, extra) {
+  if (cond) { passed++; console.log('  ✔', name); } else { failed++; console.log('  ✘', name, extra !== undefined ? JSON.stringify(extra).slice(0, 400) : ''); }
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: SHOTS ? 2 : 1 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  const shot = async (name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') }); };
+  const api = (method, p, body) => page.evaluate(([m, p, b]) => DF.api.request(m, p, b), [method, p, body]);
+  const search = async (q, filters = {}, extra = {}) => (await page.evaluate(([q, f, x]) => DF.api.get('/search', Object.assign({ q, filters: f, record: false }, x)), [q, filters, extra])).data;
+  const waitIdle = () => page.waitForFunction(() => !DF.indexer.status().running && !DF.indexer.status().queued.length, null, { timeout: 60000 });
+
+  console.log('1. First-run setup');
+  await page.goto('file://' + path.join(ROOT, 'index.html'));
+  await page.waitForSelector('form [name=username]');
+  await page.fill('[name=display_name]', 'Premwit C.');
+  await page.fill('[name=username]', 'admin');
+  await page.fill('[name=password]', 'Admin12345');
+  await page.click('button[type=submit]');
+  await page.waitForSelector('.df-sidebar');
+  check('admin created and signed in', await page.isVisible('.df-topbar'));
+
+  console.log('2. Add Folder Snapshot source & index');
+  await page.goto(page.url().split('#')[0] + '#/sources');
+  await page.click('[data-add]');
+  await page.selectOption('.modal [name=type]', 'upload');
+  await page.fill('.modal [name=name]', 'Local Server');
+  await page.click('.modal [data-ok]');
+  await page.waitForSelector('[data-snap]', { state: 'attached' });
+  await page.setInputFiles('[data-snap]', samples);
+  await page.waitForTimeout(300);
+  await waitIdle();
+  const st = (await api('GET', '/admin/indexing/status')).data;
+  const job = st.jobs[0];
+  check('indexing job completed', job && job.status === 'completed', job);
+  check('12 files indexed (Thumbs.db and ~$ lock file excluded)', job.stats.new === 12, job.stats);
+  check('no extraction errors', job.stats.errors === 0, job.errors);
+
+  console.log('3. Search');
+  let r = await search('control wiring');
+  const names = r.items.map(i => i.name);
+  check('"control wiring" finds results', r.total >= 5, names);
+  check('latest revision ranks above superseded one', names.indexOf('Control_Wiring_Diagram_v2.1.pdf') < names.indexOf('Control_Wiring_Diagram_v2.0.pdf'), names);
+  check('search time < 3s', r.took_ms < 3000, r.took_ms);
+  r = await search('"interlock circuit"');
+  check('exact phrase only in v2.1 (PDF content)', r.total === 1 && r.items[0].name === 'Control_Wiring_Diagram_v2.1.pdf', r.items.map(i => i.name));
+  r = await search('ติดตั้ง');
+  check('Thai word search in content', r.items.some(i => i.name === 'Thai_Panel_Installation_Guide.txt'), r.items.map(i => i.name));
+  const thTok = await page.evaluate(() => [DF.tokenizer.tokenize('ขั้นตอนการติดตั้งตู้ควบคุม_Rev_A.pdf'), DF.tokenizer.tokenize('ติดตั้ง ตู้ควบคุม')]);
+  check('Thai filename tokenization matches query tokenization', thTok[1].every(t => thTok[0].includes(t)), thTok);
+  r = await search('0984');
+  check('partial project number', r.total >= 5, r.total);
+  r = await search('', { projects: ['PP0984B'] });
+  check('project filter', r.total >= 7 && r.items.every(i => i.project_numbers.includes('PP0984B')), r.total);
+  r = await search('MCC-01');
+  check('XLSX cell content searchable', r.items.some(i => i.name.endsWith('.xlsx')), r.items.map(i => i.name));
+  r = await search('"grey insulation"');
+  check('DOCX content searchable', r.items.some(i => i.name.endsWith('.docx')), r.items.map(i => i.name));
+  r = await search('FAT schedule');
+  check('PPTX content searchable', r.items.some(i => i.name.endsWith('.pptx')), r.items.map(i => i.name));
+  r = await search('docno:QA-2001');
+  check('document number from content', r.total === 1, r.items.map(i => i.name));
+  r = await search('wiring', { types: ['pdf'] });
+  check('type filter pdf', r.items.length && r.items.every(i => i.file_type === 'pdf'), r.items.map(i => i.name));
+  r = await search('wiring -diagram');
+  check('exclusion operator', !r.items.some(i => i.name.toLowerCase().includes('diagram')), r.items.map(i => i.name));
+
+  console.log('4. Revision tracking');
+  const all = (await search('', {}, { pageSize: 100 })).items;
+  const by = (n) => all.find(i => i.name === n);
+  check('v2.1 = latest revision', by('Control_Wiring_Diagram_v2.1.pdf').is_latest_revision === true);
+  check('v2.0 = superseded', by('Control_Wiring_Diagram_v2.0.pdf').is_superseded === true);
+  check('Rev C = latest revision (pending review)', by('EL-1001_Panel_Layout_Rev_C.pdf').is_latest_revision && by('EL-1001_Panel_Layout_Rev_C.pdf').approval_status === 'Pending Review');
+  check('Rev B = latest APPROVED revision', by('EL-1001_Panel_Layout_Rev_B.pdf').is_latest_approved === true);
+  check('PDF author metadata', by('IEC_Control_Wiring_Guide.pdf').owner === 'Somchai Engineer', by('IEC_Control_Wiring_Guide.pdf').owner);
+  check('DOCX created date from metadata', (by('Control_Wiring_Specification.docx').created_at || '').startsWith('2025-11-01'));
+  r = await search('', { revision_status: 'latest_approved' });
+  check('latest-approved filter', r.items.map(i => i.name).includes('EL-1001_Panel_Layout_Rev_B.pdf'), r.items.map(i => i.name));
+
+  console.log('5. Notifications & preview');
+  let n = (await api('GET', '/notifications')).data;
+  check('expired calibration record notified', n.items.some(i => i.type === 'document_expired' && i.title.includes('Calibration')), n.items.map(i => i.type));
+  const v21 = by('Control_Wiring_Diagram_v2.1.pdf');
+  const pv = (await api('GET', `/documents/${v21.id}/preview`)).data;
+  check('PDF preview', pv && pv.kind === 'pdf', pv);
+  const pvx = (await api('GET', `/documents/${by('Control_Wiring_List_2025.xlsx').id}/preview`)).data;
+  check('XLSX table preview', pvx && pvx.kind === 'table' && pvx.tables[0].rows[1][0] === 'W-001', pvx);
+  const cmp = (await api('POST', '/documents/compare', { a: by('Control_Wiring_Diagram_v2.0.pdf').id, b: v21.id })).data;
+  check('compare revisions shows changes', cmp && cmp.stats.added > 0 && cmp.stats.removed > 0, cmp && cmp.stats);
+
+  console.log('6. Rescan: change, new revision, delete');
+  await api('POST', '/favorites', { document_id: v21.id, watch: true });
+  fs.writeFileSync(path.join(samples, 'Standards', 'Control_Wiring_Specification.docx'), fs.readFileSync(path.join(samples, 'Standards', 'Control_Wiring_Specification.docx')));
+  execFileSync('python3', ['-c', `
+import sys; sys.path.insert(0, ${JSON.stringify(__dirname)}); import make_samples as m, os
+root=${JSON.stringify(samples)}
+m.pdf(os.path.join(root,'Projects/PP0984B/Engineering/Control_Wiring_Diagram_v2.2.pdf'), ['Control wiring diagram Revision 2.2 adds emergency stop chain'])
+m.docx(os.path.join(root,'Standards/Control_Wiring_Specification.docx'), ['Control wiring specification version 1.1','Wire colour: control circuits shall use blue insulation.'], title='Control Wiring Specification')
+os.remove(os.path.join(root,'HR/Salary/Salary_2025.csv'))`]);
+  await page.setInputFiles('[data-snap]', samples);
+  await page.waitForTimeout(300);
+  await waitIdle();
+  const job2 = (await api('GET', '/admin/indexing/status')).data.jobs[0];
+  check('rescan: 1 new, 1 updated, 1 deleted, rest unchanged', job2.stats.new === 1 && job2.stats.updated === 1 && job2.stats.deleted === 1 && job2.stats.unchanged === 10, job2.stats);
+  n = (await api('GET', '/notifications')).data.items;
+  check('new revision notification', n.some(i => i.type === 'new_revision' && i.title.includes('v2.2')), n.map(i => i.title));
+  check('superseded notification for watched v2.1 (high priority)', n.some(i => i.type === 'document_superseded' && i.document_id === v21.id && i.priority === 'high'), n.filter(i => i.type === 'document_superseded'));
+  check('document updated notification', n.some(i => i.type === 'document_updated'), n.map(i => i.type));
+  check('deleted notification', n.some(i => i.type === 'document_deleted'), n.map(i => i.type));
+  r = await search('blue insulation');
+  check('updated content re-indexed', r.total === 1, r.total);
+  r = await search('"grey insulation"');
+  check('old content removed from index', r.total === 0, r.items.map(i => i.name));
+  const vers = (await api('GET', `/documents/${by('Control_Wiring_Specification.docx').id}/versions`)).data.versions;
+  check('version history has 2 entries', vers.length === 2, vers.map(v => v.change_type));
+  const rb = (await search('', { only_deleted: true, include_deleted: true })).items;
+  check('deleted file in recycle bin', rb.length === 1 && rb[0].name === 'Salary_2025.csv', rb.map(i => i.name));
+
+  console.log('7. Permissions');
+  await api('POST', '/admin/users', { username: 'engineer1', password: 'Engineer123', display_name: 'Engineer One', role: 'user', department: 'Engineering' });
+  await api('POST', '/admin/policies', { path_prefix: 'Projects/PP1020A', effect: 'deny', roles: ['user'] });
+  await api('POST', '/admin/users', { username: 'viewer1', password: 'Viewer1234', role: 'viewer' });
+  await api('POST', '/auth/logout');
+  await api('POST', '/auth/login', { username: 'engineer1', password: 'Engineer123' });
+  r = await search('single line diagram');
+  check('policy hides denied folder from role', !r.items.some(i => i.path.startsWith('Projects/PP1020A')), r.items.map(i => i.path));
+  const adm = await api('GET', '/admin/users');
+  check('non-admin cannot list users (403)', adm.status === 403, adm.status);
+  const sl = (await page.evaluate(() => DF.search.allDocs().find(d => d.path.startsWith('Projects/PP1020A')).id));
+  const det = await api('GET', `/documents/${sl}`);
+  check('direct access to denied document blocked (403)', det.status === 403, det.status);
+  await api('POST', '/auth/logout');
+  await api('POST', '/auth/login', { username: 'viewer1', password: 'Viewer1234' });
+  const pvv = await api('GET', `/documents/${v21.id}/preview`);
+  check('viewer role cannot preview (403)', pvv.status === 403, pvv.status);
+  await api('POST', '/auth/logout');
+  let bad;
+  for (let i = 0; i < 5; i++) bad = await api('POST', '/auth/login', { username: 'engineer1', password: 'wrong' });
+  const locked = await api('POST', '/auth/login', { username: 'engineer1', password: 'Engineer123' });
+  check('account lockout after 5 failed attempts', locked.status !== 200 && /locked/i.test(locked.error), locked);
+  const unauth = await api('GET', '/search', { q: 'x' });
+  check('unauthenticated API call rejected (401)', unauth.status === 401, unauth.status);
+  const audit = await page.evaluate(() => DF.db.getAll('audit_logs'));
+  check('audit log records denied access & failed logins', audit.some(a => a.action === 'access.denied') && audit.filter(a => a.action === 'auth.login' && a.outcome === 'failure').length >= 5);
+
+  console.log('8. AI offline does not affect search');
+  await api('POST', '/auth/login', { username: 'admin', password: 'Admin12345' });
+  await api('PUT', '/admin/settings/ai', { value: { enabled: true, baseUrl: 'http://localhost:9' } });
+  await page.evaluate(() => DF.ai.healthCheck());
+  const ai = await api('POST', '/ai/chat', { message: 'control wiring?' });
+  check('AI chat fails gracefully when runtime offline', !ai.ok && /offline/i.test(ai.error), ai);
+  r = await search('control wiring');
+  check('search still works with AI offline', r.total > 0);
+  await api('PUT', '/admin/settings/ai', { value: { enabled: false } });
+  const inj = await page.evaluate(() => DF.rag.validateCitations('Answer [S1] and [S9]', [{ sid: 'S1' }]));
+  check('citation validation rejects unknown source ids', !inj.verified && inj.invalid.includes('S9'));
+
+  console.log('9. Backup & restore');
+  const backup = (await api('GET', '/admin/backup')).data;
+  check('backup exported', backup.data.documents.length === 13, backup.data.documents.length);
+  const rs = await api('POST', '/admin/restore', { backup });
+  check('restore rebuilds index', rs.ok && rs.data.documents === 13, rs);
+  await api('POST', '/auth/login', { username: 'admin', password: 'Admin12345' });
+  r = await search('blue insulation');
+  check('search works after restore', r.total === 1, r.total);
+
+  await page.evaluate(() => DF.shell.start());
+  console.log('10. UI pages render');
+  const base = page.url().split('#')[0];
+  for (const p of ['home', 'search?q=control%20wiring', 'favorites', 'saved', 'notifications', 'activity', 'recycle', 'profile', 'admin', 'admin?tab=policies', 'admin?tab=settings', 'admin?tab=ai', 'admin?tab=audit', 'admin?tab=backup', 'sources', 'indexing', 'health', 'help', 'ai', `document/${v21.id}`, `document/${v21.id}?tab=revisions`]) {
+    await page.goto(base + '#/' + p);
+    await page.waitForTimeout(400);
+    const txt = await page.textContent('#df-page');
+    check(`page #/${p} renders`, txt && !txt.includes('Something went wrong') && txt.trim().length > 20, txt && txt.slice(0, 200));
+    if (SHOTS && ['home', 'search?q=control%20wiring', 'health', 'sources'].includes(p)) await shot(p.split('?')[0]);
+    if (SHOTS && p === `document/${v21.id}?tab=revisions`) await shot('document-revisions');
+  }
+  await page.goto(base + '#/search?q=control%20wiring');
+  await page.waitForTimeout(800);
+  await page.waitForSelector('[data-act=preview]');
+  await page.click('.df-result:has(a:text("Control_Wiring_Diagram_v2.2.pdf")) [data-act=preview]');
+  await page.waitForSelector('.modal iframe.df-preview-frame', { timeout: 10000 });
+  check('preview modal opens with PDF viewer', true);
+  await shot('preview');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base + '#/home'); await page.waitForTimeout(500);
+  await shot('mobile-home');
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
+  check('mobile layout has no horizontal overflow', !overflow);
+
+  check('no uncaught page errors', errors.filter(e => !/favicon|ERR_FILE_NOT_FOUND|localhost:9|ERR_UNSAFE_PORT/.test(e)).length === 0, errors);
+  await browser.close();
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(1); });

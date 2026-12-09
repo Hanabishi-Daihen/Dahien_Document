@@ -1,0 +1,50 @@
+# 09 — Test Cases
+
+## Automated (tests/e2e.test.js — 75 checks, ผ่านทั้งหมด)
+รันบนเครื่อง dev (ไม่ใช่เครื่องผู้ใช้): Node 18+, Playwright + Chromium, Python 3
+```bash
+node tests/e2e.test.js
+```
+สร้างเอกสารตัวอย่างด้วย `tests/make_samples.py` แล้วเปิด `index.html` จริงผ่าน `file://`
+
+| ID | กลุ่ม | กรณีทดสอบ | ผลที่คาดหวัง |
+|---|---|---|---|
+| TC-01 | Setup | สร้าง admin ครั้งแรก | เข้าสู่ระบบได้ |
+| TC-02 | Indexing | index 14 ไฟล์ (มี Thumbs.db, `~$` lock file) | 12 เอกสาร, exclusion ทำงาน, 0 error |
+| TC-03 | Search | "control wiring" | ≥5 ผล, v2.1 อยู่เหนือ v2.0, < 3 วินาที |
+| TC-04 | Search | วลี `"interlock circuit"` (อยู่ในเนื้อ PDF) | 1 ผล |
+| TC-05 | Search | ภาษาไทย "ติดตั้ง" | พบเอกสารไทย |
+| TC-06 | Search | เลขโครงการบางส่วน `0984`, filter project | ผลถูกต้อง |
+| TC-07 | Extraction | ค้นเนื้อหา XLSX / DOCX / PPTX | พบ |
+| TC-08 | Search | `docno:QA-2001`, `type:pdf`, `-diagram` | operator ถูกต้อง |
+| TC-09 | Revision | v2.0/v2.1, Rev B (Approved)/Rev C (For Review) | Latest, Superseded, Latest Approved แยกถูก |
+| TC-10 | Metadata | Author PDF, created date DOCX | ดึงจาก metadata |
+| TC-11 | Notification | Calibration อายุ > 365 วัน | แจ้ง Document Expired |
+| TC-12 | Preview | PDF, XLSX, Compare v2.0↔v2.1 | แสดงผล/มี diff |
+| TC-13 | Rescan | เพิ่ม v2.2, แก้ docx, ลบ csv | new 1 / updated 1 / deleted 1 / unchanged 10 |
+| TC-14 | Notification | New Revision, Superseded (Watch → high), Updated, Deleted | ครบ |
+| TC-15 | Index | เนื้อหาใหม่ค้นได้ วลีเก่าค้นไม่เจอ, version history 2 รายการ, Recycle Bin | ถูกต้อง |
+| TC-16 | Security | Policy deny role user บน `Projects/PP1020A` | ไม่เห็นใน search, เปิดตรง → 403 |
+| TC-17 | Security | user เรียก `/admin/users`, viewer preview | 403 |
+| TC-18 | Security | ผิดรหัส 5 ครั้ง | บัญชีล็อก |
+| TC-19 | Security | เรียก API โดยไม่ login | 401, audit บันทึก |
+| TC-20 | AI | AI เปิดแต่ runtime offline | `/ai/chat` 503, search ยังทำงาน |
+| TC-21 | AI | citation `[S9]` ที่ไม่มีจริง | unverified |
+| TC-22 | Backup | export / restore | ข้อมูลกลับมา + rebuild index + search ได้ |
+| TC-23 | UI | ทุกหน้า 21 route render, preview modal, มือถือ 390px ไม่มี horizontal scroll | ผ่าน |
+| TC-24 | Stability | ไม่มี uncaught error ใน console | ผ่าน |
+
+## Manual test (บนเครื่องจริง Windows + Edge)
+| ID | กรณี | ขั้นตอน |
+|---|---|---|
+| M-01 | UNC path | Add source → Network Shared Folder → พิมพ์ `\\server\share` ในหน้าต่างเลือกโฟลเดอร์ |
+| M-02 | สิทธิ์ SMB | login Windows ด้วยผู้ใช้ที่ไม่มีสิทธิ์บางโฟลเดอร์ → โฟลเดอร์นั้นต้องถูกข้าม (แสดงใน job errors) |
+| M-03 | Session ใหม่ | ปิด/เปิด Edge → source แสดง Needs access → Connect → Online |
+| M-04 | Auto rescan | ตั้ง autoRescanMinutes = 5, แก้ไฟล์ → แจ้งเตือนภายใน 5 นาที (ขณะหน้าเปิดอยู่) |
+| M-05 | Server offline | ถอดสาย/ปิด share → แจ้งเตือน Server Offline |
+| M-06 | ปริมาณ | index ≥ 10,000 ไฟล์ → ตรวจเวลา search ใน System Health (target P95 ≤ 3s) |
+| M-07 | SharePoint | หลังตั้ง App registration → sign-in, delta sync ครั้งที่ 2 เร็วขึ้น |
+| M-08 | Thai filename | ไฟล์ชื่อภาษาไทยบน share จริง → ค้นด้วยชื่อไทยได้ |
+| M-09 | Performance | 5–10 ผู้ใช้เปิดพร้อมกัน (แต่ละ browser) → share ไม่ช้าผิดปกติขณะ index |
+
+> หมายเหตุ: Playwright อ่านไฟล์ชื่อภาษาไทยผ่าน directory upload ไม่ได้ (ข้อจำกัดของเครื่องมือทดสอบ ไม่ใช่ของแอป) จึงทดสอบชื่อไทยด้วย tokenizer โดยตรง + M-08

@@ -1,0 +1,224 @@
+/* API routes: admin (sources, indexing, users, policies, settings, audit, health, backup) + AI. */
+(function () {
+  'use strict';
+  const { route, err } = DF.api;
+  const U = DF.util;
+
+  // ---------- sources ----------
+  const sourceSchema = {
+    name: { type: 'string', required: true, max: 100 },
+    type: { type: 'string', required: true, enum: ['local', 'network', 'upload', 'sharepoint', 'onedrive'] },
+    location: { type: 'string', max: 500, default: '' },
+    description: { type: 'string', max: 500, default: '' },
+    enabled: { type: 'bool', default: true },
+    allowed_roles: { type: 'array' }, allowed_users: { type: 'array' },
+    graph: { type: 'object' }
+  };
+  route('GET', '/admin/sources', { perm: 'sources.view' }, async () => {
+    const list = await DF.db.getAll('document_sources'); const out = [];
+    for (const s of list) {
+      const h = await DF.db.get('source_handles', s.id);
+      out.push(Object.assign({}, s, { status: await DF.connectors.statusOf(s), folder_name: h ? h.folder_name : null }));
+    }
+    return out.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  });
+  route('GET', '/admin/connectors', { perm: 'sources.view' }, async () => DF.connectors.all().map(c => ({ type: c.type, label: c.label, icon: c.icon, description: c.description, requires: c.requires })));
+  route('POST', '/admin/sources', { perm: '*', schema: sourceSchema }, async ({ input }) => {
+    const s = Object.assign({ id: U.uuid(), created_at: U.nowUtc(), last_sync_at: null, last_status: null, document_count: 0, allowed_roles: [], allowed_users: [] }, input);
+    if (['sharepoint', 'onedrive'].includes(s.type)) {
+      s.graph = { kind: s.type, site_url: (input.graph && input.graph.site_url) || '', library: (input.graph && input.graph.library) || 'Documents' };
+      if (s.type === 'sharepoint' && !/^https:\/\/[^/]+\.sharepoint\.com\//i.test(s.graph.site_url)) throw err(400, 'SharePoint site URL must look like https://<tenant>.sharepoint.com/sites/<site>');
+    }
+    await DF.db.put('document_sources', s);
+    await DF.audit.log('source.create', { id: s.id, name: s.name, type: s.type });
+    DF.events.emit('sources:changed'); return s;
+  });
+  route('PUT', '/admin/sources/{id}', { perm: '*', schema: { id: { type: 'uuid', required: true }, name: { type: 'string', max: 100 }, location: { type: 'string', max: 500 }, description: { type: 'string', max: 500 }, enabled: { type: 'bool' }, allowed_roles: { type: 'array' }, allowed_users: { type: 'array' } } }, async ({ input }) => {
+    const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
+    const before = JSON.stringify([s.allowed_roles, s.allowed_users]);
+    for (const k of ['name', 'location', 'description', 'enabled', 'allowed_roles', 'allowed_users']) if (input[k] !== undefined) s[k] = input[k];
+    await DF.db.put('document_sources', s);
+    if (before !== JSON.stringify([s.allowed_roles, s.allowed_users])) {
+      await DF.notify.create({ type: 'permission_changed', title: `Access changed for source "${s.name}"`, message: `Roles: ${(s.allowed_roles || []).join(', ') || 'all'}`, source_id: s.id });
+    }
+    await DF.audit.log('source.update', { id: s.id, name: s.name });
+    DF.events.emit('sources:changed'); return s;
+  });
+  route('DELETE', '/admin/sources/{id}', { perm: '*', schema: { id: { type: 'uuid', required: true } } }, async ({ input }) => {
+    const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
+    const n = await DF.indexer.purgeSource(s.id);
+    await DF.db.delete('source_handles', s.id); await DF.db.delete('document_sources', s.id);
+    await DF.audit.log('source.delete', { id: s.id, name: s.name, documents_removed: n });
+    DF.events.emit('sources:changed'); return { removed: n };
+  });
+  // must be invoked from a click handler (browser requires a user gesture for folder access / sign-in popups)
+  route('POST', '/admin/sources/{id}/connect', { perm: 'indexing.run', schema: { id: { type: 'uuid', required: true }, pick: { type: 'bool', default: false } } }, async ({ input }) => {
+    const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
+    const c = DF.connectors.get(s.type); if (!c.requestAccess) throw err(400, 'This source does not need connecting');
+    const label = await c.requestAccess(s, { pick: input.pick });
+    await DF.audit.log('source.connect', { id: s.id, name: s.name, folder: label });
+    DF.events.emit('sources:changed'); return { connected: label };
+  });
+  route('POST', '/admin/sources/{id}/snapshot', { perm: 'indexing.run', schema: { id: { type: 'uuid', required: true } } }, async ({ input, body }) => {
+    const s = await DF.db.get('document_sources', input.id); if (!s || s.type !== 'upload') throw err(400, 'Not a snapshot source');
+    const n = DF.connectors.get('upload').setFiles(s.id, body.files || []);
+    DF.events.emit('sources:changed'); return { files: n };
+  });
+  route('POST', '/admin/sources/{id}/sync', { perm: 'indexing.run', schema: { id: { type: 'uuid', required: true } } }, async ({ input }) => {
+    const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
+    const st = await DF.connectors.statusOf(s);
+    if (st.state !== 'online') throw err(409, st.message);
+    DF.indexer.enqueue(s.id, DF.auth.current().username);
+    return { queued: true };
+  });
+
+  // ---------- indexing ----------
+  route('GET', '/admin/indexing/status', { perm: 'sources.view' }, async () => {
+    const jobs = (await DF.db.getAll('indexing_jobs')).sort((a, b) => b.started_at.localeCompare(a.started_at));
+    return { current: DF.indexer.status(), jobs: jobs.slice(0, 100), stats: DF.search.stats() };
+  });
+  route('POST', '/admin/indexing/cancel', { perm: 'indexing.run' }, async () => { DF.indexer.cancel(); await DF.audit.log('indexing.cancel', {}); return true; });
+  route('POST', '/admin/indexing/rebuild', { perm: '*' }, async () => {
+    await DF.search.clearAll();
+    const docs = await DF.db.getAll('documents'); let n = 0;
+    for (const d of docs) {
+      const c = await DF.db.get('document_content', d.id);
+      d.content_tokens = await DF.search.setContent(d.doc_num, c ? c.text : '');
+      await DF.db.put('documents', d); DF.search.upsertDoc(d); n++;
+      if (n % 50 === 0) await U.yieldUI();
+    }
+    await DF.search.flush(); await DF.search.init();
+    await DF.indexer.recomputeFamilies([], true);
+    await DF.audit.log('indexing.rebuild', { documents: n });
+    return { documents: n };
+  });
+
+  // ---------- users ----------
+  route('GET', '/admin/users', { perm: '*' }, async () => (await DF.db.getAll('users')).map(u => Object.assign(DF.auth.publicUser(u), { locked: !!(u.locked_until && u.locked_until > U.nowUtc()) })));
+  route('POST', '/admin/users', { perm: '*', schema: { username: { type: 'string', required: true, max: 40 }, password: { type: 'string', required: true, max: 200 }, display_name: { type: 'string', max: 100 }, role: { type: 'string', required: true, enum: Object.keys(DF.ROLES) }, department: { type: 'string', max: 100, default: '' } } }, async ({ input }) => {
+    const u = await DF.auth.createUser(input); await DF.audit.log('user.create', { username: u.username, role: u.role }); return u;
+  });
+  route('PUT', '/admin/users/{id}', { perm: '*', schema: { id: { type: 'uuid', required: true }, role: { type: 'string', enum: Object.keys(DF.ROLES) }, active: { type: 'bool' }, display_name: { type: 'string', max: 100 }, department: { type: 'string', max: 100 } } }, async ({ input }) => {
+    const u = await DF.auth.updateUser(input.id, input);
+    await DF.audit.log('user.update', { username: u.username, role: u.role, active: u.active });
+    if (input.role) await DF.notify.create({ type: 'permission_changed', title: `Role of ${u.username} changed to ${DF.ROLES[u.role].label}`, user_id: u.id });
+    return u;
+  });
+  route('POST', '/admin/users/{id}/reset-password', { perm: '*', schema: { id: { type: 'uuid', required: true }, password: { type: 'string', required: true, max: 200 } } }, async ({ input }) => {
+    await DF.auth.adminResetPassword(input.id, input.password); await DF.audit.log('user.reset_password', { id: input.id }); return true;
+  });
+
+  // ---------- access policies (document-level, inherited by folder prefix) ----------
+  route('GET', '/admin/policies', { perm: '*' }, async () => DF.db.getAll('access_policies'));
+  route('POST', '/admin/policies', { perm: '*', schema: { source_id: { type: 'string', max: 36 }, path_prefix: { type: 'string', required: true, max: 500 }, effect: { type: 'string', required: true, enum: ['deny', 'allow_only'] }, roles: { type: 'array', default: [] }, users: { type: 'array', default: [] }, note: { type: 'string', max: 200, default: '' } } }, async ({ input }) => {
+    const p = Object.assign({ id: U.uuid(), created_at: U.nowUtc() }, input, { path_prefix: U.safeRelPath(input.path_prefix) });
+    await DF.db.put('access_policies', p); DF.events.emit('policies:changed');
+    await DF.audit.log('policy.create', p);
+    await DF.notify.create({ type: 'permission_changed', title: `Access policy added: ${p.effect} ${p.path_prefix}`, message: `Roles: ${p.roles.join(', ')}` });
+    return p;
+  });
+  route('DELETE', '/admin/policies/{id}', { perm: '*', schema: { id: { type: 'uuid', required: true } } }, async ({ input }) => {
+    await DF.db.delete('access_policies', input.id); DF.events.emit('policies:changed');
+    await DF.audit.log('policy.delete', { id: input.id }); return true;
+  });
+
+  // ---------- settings ----------
+  const SECTIONS = ['indexing', 'metadata', 'search', 'security', 'graph', 'ai', 'external'];
+  route('GET', '/admin/settings', { perm: '*' }, async () => DF.settings.get());
+  route('PUT', '/admin/settings/{section}', { perm: '*', schema: { section: { type: 'string', required: true, enum: SECTIONS }, value: { type: 'object', required: true } } }, async ({ input }) => {
+    const def = DF.DEFAULT_CONFIG[input.section];
+    for (const k of Object.keys(input.value)) if (!(k in def)) throw err(400, `Unknown setting ${input.section}.${k}`);
+    if (input.section === 'metadata') for (const k of ['projectPattern', 'documentNumberPattern']) { try { new RegExp(input.value[k] || ''); } catch (e) { throw err(400, `${k} is not a valid regular expression`); } }
+    if (input.section === 'ai' && input.value.baseUrl && !/^https?:\/\/(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|[\w-]+(:\d+)?(\/|$))/i.test(input.value.baseUrl)) throw err(400, 'AI runtime must be on the internal network');
+    await DF.settings.save(input.section, input.value);
+    await DF.audit.log('settings.update', { section: input.section });
+    return DF.settings.get()[input.section];
+  });
+  route('DELETE', '/admin/settings/{section}', { perm: '*', schema: { section: { type: 'string', required: true, enum: SECTIONS } } }, async ({ input }) => {
+    await DF.settings.reset(input.section); await DF.audit.log('settings.reset', { section: input.section }); return DF.settings.get()[input.section];
+  });
+
+  // ---------- audit ----------
+  route('GET', '/admin/audit', { perm: 'audit.view', schema: { action: { type: 'string', max: 60 }, user: { type: 'string', max: 60 }, from: { type: 'string', max: 10 }, to: { type: 'string', max: 10 }, limit: { type: 'int', min: 1, maxv: 5000, default: 500 } } }, async ({ input }) => {
+    let list = await DF.db.getAll('audit_logs');
+    if (input.action) list = list.filter(a => a.action.startsWith(input.action));
+    if (input.user) list = list.filter(a => (a.username || '').includes(input.user.toLowerCase()));
+    if (input.from) list = list.filter(a => a.created_at.slice(0, 10) >= input.from);
+    if (input.to) list = list.filter(a => a.created_at.slice(0, 10) <= input.to);
+    return list.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, input.limit);
+  });
+
+  // ---------- health ----------
+  route('GET', '/admin/health', { perm: 'health.view' }, async () => {
+    const counts = {};
+    for (const s of ['documents', 'document_versions', 'document_chunks', 'postings', 'notifications', 'audit_logs', 'users', 'indexing_jobs']) counts[s] = await DF.db.count(s);
+    let storage = null; try { storage = await navigator.storage.estimate(); storage.persisted = navigator.storage.persisted ? await navigator.storage.persisted() : null; } catch (e) { /* unsupported */ }
+    const sources = [];
+    for (const s of await DF.db.getAll('document_sources')) sources.push({ id: s.id, name: s.name, type: s.type, status: await DF.connectors.statusOf(s), last_sync_at: s.last_sync_at, last_error: s.last_error });
+    const t0 = performance.now(); await DF.search.search({ q: 'test', pageSize: 1 }, () => true); const searchMs = Math.round(performance.now() - t0);
+    return {
+      app: DF.APP, browser: navigator.userAgent, protocol: location.protocol, online: navigator.onLine,
+      features: {
+        fileSystemAccess: DF.localFolder.fsSupported, decompressionStream: DF.zip.supported, thaiSegmenter: DF.tokenizer.thaiSupported,
+        webCrypto: !!(crypto && crypto.subtle), indexedDB: 'indexedDB' in window, pdfjs: !!window.pdfjsLib, msal: !!window.msal
+      },
+      counts, storage, sources, ai: DF.ai.state(), indexing: DF.indexer.status(), search: Object.assign(DF.search.stats(), { probe_ms: searchMs }),
+      memory: performance.memory ? { usedMB: Math.round(performance.memory.usedJSHeapSize / 1048576), limitMB: Math.round(performance.memory.jsHeapSizeLimit / 1048576) } : null,
+      errors: DF.log.recent().filter(l => l.level !== 'info').slice(0, 30)
+    };
+  });
+  route('POST', '/admin/storage/persist', { perm: '*' }, async () => (navigator.storage && navigator.storage.persist ? navigator.storage.persist() : false));
+
+  // ---------- backup & recovery ----------
+  const BACKUP_STORES = ['users', 'departments', 'document_sources', 'documents', 'document_versions', 'document_content', 'document_chunks', 'search_history', 'saved_searches', 'favorites', 'notifications', 'indexing_jobs', 'audit_logs', 'access_policies', 'conversations', 'messages', 'settings'];
+  route('GET', '/admin/backup', { perm: '*' }, async () => {
+    const data = {};
+    for (const s of BACKUP_STORES) data[s] = await DF.db.getAll(s);
+    await DF.audit.log('backup.export', { documents: data.documents.length });
+    return { format: 'docfinder-backup', version: DF.APP.version, created_at: U.nowUtc(), data };
+  });
+  route('POST', '/admin/restore', { perm: '*', schema: { backup: { type: 'object', required: true } } }, async ({ input }) => {
+    const b = input.backup;
+    if (b.format !== 'docfinder-backup' || !b.data) throw err(400, 'Not a DocFinder backup file');
+    if (!b.data.users || !b.data.users.some(u => u.role === 'admin')) throw err(400, 'Backup has no administrator account');
+    for (const s of BACKUP_STORES) { await DF.db.clear(s); if (Array.isArray(b.data[s]) && b.data[s].length) await DF.db.putMany(s, b.data[s]); }
+    await DF.db.clear('source_handles');
+    await DF.settings.load(); await DF.search.init();
+    const r = await DF.api.post('/admin/indexing/rebuild');
+    await DF.audit.log('backup.restore', { created_at: b.created_at });
+    return { restored: true, documents: r.ok ? r.data.documents : 0 };
+  });
+
+  // ---------- AI (future-ready, optional) ----------
+  route('GET', '/ai/status', {}, async () => Object.assign(DF.ai.state(), { enabled: DF.settings.get().ai.enabled, model: DF.settings.get().ai.chatModel, runtime: DF.settings.get().ai.runtime }));
+  route('POST', '/ai/health-check', { perm: 'health.view' }, async () => DF.ai.healthCheck());
+
+  async function conversationOf(user, id, title) {
+    if (id) { const c = await DF.db.get('conversations', id); if (!c || c.user_id !== user.id) throw err(404, 'Conversation not found'); return c; }
+    const c = { id: U.uuid(), user_id: user.id, title: String(title).slice(0, 80), created_at: U.nowUtc(), updated_at: U.nowUtc() };
+    await DF.db.put('conversations', c); return c;
+  }
+  route('POST', '/ai/chat', { perm: 'ai.use', access: true, schema: { message: { type: 'string', required: true, max: 2000 }, conversation_id: { type: 'string', max: 36 }, document_ids: { type: 'array' } } }, async (ctx) => {
+    const conv = await conversationOf(ctx.user, ctx.input.conversation_id, ctx.input.message);
+    const history = (await DF.db.getByIndex('messages', 'conversation_id', conv.id)).sort((a, b) => a.created_at.localeCompare(b.created_at)).map(m => ({ role: m.role, content: m.content }));
+    await DF.db.put('messages', { id: U.uuid(), conversation_id: conv.id, role: 'user', content: ctx.input.message, created_at: U.nowUtc() });
+    const r = await DF.rag.ask(ctx.input.message, { canAccess: ctx.canAccess, documentIds: ctx.input.document_ids || null, history });
+    const msg = { id: U.uuid(), conversation_id: conv.id, role: 'assistant', content: r.answer, citations: r.citations.map(({ text, ...c }) => c), verified: r.verified, created_at: U.nowUtc() };
+    await DF.db.put('messages', msg);
+    conv.updated_at = msg.created_at; await DF.db.put('conversations', conv);
+    await DF.audit.log('ai.chat', { conversation_id: conv.id, citations: msg.citations.length, verified: r.verified, suspicious: !!r.suspicious });
+    return { conversation_id: conv.id, message: msg, suspicious: !!r.suspicious };
+  });
+  route('POST', '/ai/summarize', { perm: 'ai.use', access: true, schema: { document_id: { type: 'uuid', required: true } } }, async (ctx) => {
+    const d = DF.search.getDoc(ctx.input.document_id); if (!d) throw err(404, 'Document not found');
+    if (!ctx.canAccess(d)) throw err(403, 'You do not have access to this document');
+    const r = await DF.rag.summarize(d.id, { canAccess: ctx.canAccess });
+    await DF.audit.log('ai.summarize', { document_id: d.id });
+    return { answer: r.answer, citations: r.citations.map(({ text, ...c }) => c), verified: r.verified };
+  });
+  route('GET', '/ai/conversations', { perm: 'ai.use' }, async ({ user }) => (await DF.db.getByIndex('conversations', 'user_id', user.id)).sort((a, b) => b.updated_at.localeCompare(a.updated_at)));
+  route('GET', '/ai/conversations/{id}', { perm: 'ai.use', schema: { id: { type: 'uuid', required: true } } }, async ({ input, user }) => {
+    const c = await conversationOf(user, input.id);
+    return { conversation: c, messages: (await DF.db.getByIndex('messages', 'conversation_id', c.id)).sort((a, b) => a.created_at.localeCompare(b.created_at)) };
+  });
+})();
