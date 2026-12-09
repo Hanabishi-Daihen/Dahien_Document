@@ -74,7 +74,7 @@
     const rev = parseRevision(item.name);
     const meta = (extracted && extracted.meta) || {};
     const modified = item.modified_at || meta.modified || null;
-    return {
+    const out = {
       name: item.name,
       ext,
       file_type: U.typeOfExt(ext),
@@ -95,6 +95,7 @@
       page_count: meta.pageCount || (extracted && extracted.pages ? extracted.pages.length : null),
       extraction_method: extracted ? extracted.method : 'pending'
     };
+    return Object.assign(out, DF.classifier.fieldsFor({ name: out.name, path: item.path, title: out.title, file_type: out.file_type, text: extracted ? extracted.text : '' }));
   }
 
   /** Split text into overlapping chunks, keeping page numbers for citations. */

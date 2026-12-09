@@ -150,3 +150,17 @@ mark { background: #fff3bf; padding: 0 1px; border-radius: 2px; }
   .df-top-actions .df-user-name { display: none; }
   .df-statusbar .df-feat { display: none; }
 }
+
+/* Document category pill */
+.df-cat-badge { --c: #64748b; display: inline-flex; align-items: center; gap: .3rem; font-size: .72rem; font-weight: 600; padding: .12rem .5rem; border-radius: 999px; color: var(--c); background: color-mix(in srgb, var(--c) 12%, white); border: 1px solid color-mix(in srgb, var(--c) 30%, white); white-space: nowrap; }
+
+/* Company logo (Branding settings) */
+.df-company-logo { height: 40px; width: auto; display: block; border-radius: 4px; }
+.df-brand .df-company-logo { height: 38px; }
+.df-login .df-company-logo { height: 56px; }
+.df-brand-divider { width: 1px; align-self: stretch; background: var(--df-border); margin: .15rem .1rem; }
+.df-brand-has-logo { gap: .5rem; }
+.df-brand-has-logo .df-company-logo { height: 34px; flex-shrink: 0; }
+.df-brand-has-logo .df-brand-text { min-width: 0; white-space: nowrap; }
+.df-brand-has-logo .df-brand-name { font-size: 1.02rem; }
+.df-brand-has-logo .df-brand-sub { display: none; }

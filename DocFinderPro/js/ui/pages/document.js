@@ -52,6 +52,7 @@
         overview: () => {
           pane.innerHTML = `<div class="row g-3"><div class="col-lg-7"><div class="df-card"><div class="df-card-header"><h6>Metadata</h6></div><table class="table table-sm mb-0"><tbody>
             ${row('Title', esc(d.title || '-'))}${row('Document Number', fmtList(d.document_numbers))}${row('Project', fmtList(d.project_numbers))}
+            ${row('Document Category', d.doc_category ? `${UI.categoryBadge(d)} <span class="fs-8 text-muted-2">${esc(d.category_confidence || '')} confidence${(d.category_reason || []).length ? ' · ' + esc(d.category_reason.join(', ')) : ''}</span>` : '<span class="text-muted-2">Unclassified</span>')}
             ${row('Revision', esc(d.revision || '-'))}${row('Approval Status', esc(d.approval_status))}${row('Department', esc(d.department || '-'))}
             ${row('Owner / Author', esc(d.owner || '-'))}${row('Last Modified By', esc(d.last_modified_by || '-'))}
             ${row('Date Created', d.created_at ? U.formatDate(d.created_at) : '<span class="text-muted-2">Not available from source</span>')}

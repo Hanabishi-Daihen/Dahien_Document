@@ -6,9 +6,11 @@
   const SECTION_INFO = {
     indexing: 'File size limits, chunking, exclusions and automatic rescan interval.',
     metadata: 'Rules that detect project number, document number, department, approval status and expiry.',
+    classification: 'Document categories (Schematic Control, Enclosure, Internal/External Wiring, MDU, BOM, Order). Add keywords per category; "term^0.5" lowers a keyword\'s weight. Saving re-classifies all documents.',
     search: 'Ranking weights, freshness boost and page size.',
     security: 'Session timeout, password policy, lockout and rate limit.',
     graph: 'Microsoft 365 (SharePoint / OneDrive) via Microsoft Graph — requires an Entra ID app registration.',
+    branding: 'Company name and logo shown in the header and sign-in screen (path relative to index.html).',
     external: 'Allowlist for future external document connectors.'
   };
 

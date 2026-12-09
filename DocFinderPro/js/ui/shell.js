@@ -22,10 +22,18 @@
     { route: 'help', icon: 'bi-question-circle-fill', label: 'Help & Support' }
   ];
 
+  /** Company logo (Settings → Branding); falls back to nothing if the image is missing. */
+  function companyLogo() {
+    const b = DF.settings.get().branding || {};
+    return b.logoUrl ? `<img class="df-company-logo" src="${esc(b.logoUrl)}" alt="${esc(b.companyName || 'Company logo')}" data-logo>` : '';
+  }
+  function bindLogo() { document.querySelectorAll('img[data-logo]').forEach(i => { i.onerror = () => { const n = i.nextElementSibling; i.remove(); if (n && n.classList.contains('df-brand-divider')) n.remove(); }; }); }
+
   // ---------------- Login / Setup ----------------
   function authScreen(setup) {
     root().innerHTML = `
       <div class="df-login"><div class="card shadow-lg"><div class="card-body p-4">
+        ${companyLogo() ? `<div class="text-center mb-3">${companyLogo()}</div>` : ''}
         <div class="d-flex align-items-center gap-2 mb-3"><div class="df-logo"><i class="bi bi-binoculars-fill"></i></div>
           <div><div class="df-brand-name">${esc(DF.APP.name)}</div><div class="df-brand-sub">${esc(DF.APP.tagline)}</div></div></div>
         ${setup ? '<div class="alert alert-info py-2 fs-7">First run: create the administrator account for this DocFinder installation.</div>' : ''}
@@ -39,6 +47,7 @@
         </form>
         <div class="fs-8 text-muted-2 mt-3">v${esc(DF.APP.version)} · Runs locally in your browser · Internal LAN only</div>
       </div></div></div>`;
+    bindLogo();
     const f = root().querySelector('[data-f]');
     f.onsubmit = async (e) => {
       e.preventDefault();
@@ -61,7 +70,7 @@
     root().innerHTML = `
       <header class="df-topbar">
         <button class="btn btn-light df-mobile-toggle" data-navtoggle aria-label="Menu"><i class="bi bi-list"></i></button>
-        <a class="df-brand" href="#/home"><div class="df-logo"><i class="bi bi-binoculars-fill"></i></div>
+        <a class="df-brand${companyLogo() ? ' df-brand-has-logo' : ''}" href="#/home">${companyLogo() ? companyLogo() + '<span class="df-brand-divider"></span>' : '<div class="df-logo"><i class="bi bi-binoculars-fill"></i></div>'}
           <div class="df-brand-text"><div class="df-brand-name">${esc(DF.APP.name)}</div><div class="df-brand-sub">${esc(DF.APP.tagline)}</div></div></a>
         <form class="df-global-search" data-gsearch role="search" autocomplete="off">
           <i class="bi bi-search lead-icon"></i>
@@ -99,6 +108,7 @@
         <span class="df-feat"><i class="bi bi-check-circle-fill ok"></i> Permission Filter</span>
         <span class="df-feat" data-sem><i class="bi bi-hourglass-split"></i> Semantic Search (Phase 3)</span>
       </footer>`;
+    bindLogo();
 
     root().querySelector('[data-navtoggle]').onclick = () => document.body.classList.toggle('df-nav-open');
     root().querySelector('[data-logout]').onclick = async () => { await DF.api.post('/auth/logout'); location.hash = ''; Shell.start(); };

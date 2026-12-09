@@ -65,6 +65,47 @@
       expiryWarningDays: 30
     },
 
+    // ---------- Engineering document categories (smart classification) ----------
+    // Each document is scored against every category using its file name (x3),
+    // folder path (x2), document title (x2) and the first part of its extracted
+    // text (x1). Keywords match whole words; "term^0.5" gives a keyword a weight.
+    // The highest score >= minScore becomes the document's category.
+    classification: {
+      enabled: true,
+      minScore: 2,
+      contentChars: 8000,
+      categories: [
+        { id: 'schematic', label: 'Schematic Control', icon: 'bi-diagram-3-fill', color: '#1d6ff2',
+          name: ['schematic', 'schematic diagram', 'control schematic', 'control diagram', 'control drawing', 'control circuit', 'circuit diagram', 'elementary diagram', 'ผังวงจร', 'วงจรควบคุม'],
+          content: ['schematic diagram', 'control schematic', 'control circuit', 'circuit diagram', 'elementary diagram', 'schematic^0.5'] },
+        { id: 'enclosure', label: 'Enclosure', icon: 'bi-box-fill', color: '#64748b',
+          name: ['enclosure', 'encloser', 'outline', 'outline drawing', 'general arrangement', 'ga drawing', 'dimension', 'dimensional drawing', 'cabinet layout', 'panel layout', 'cubicle', 'sheet metal', 'mechanical drawing', 'โครงตู้'],
+          content: ['enclosure', 'outline drawing', 'general arrangement', 'front view^0.5', 'side view^0.5', 'top view^0.5', 'sheet metal', 'cut out^0.5'] },
+        { id: 'internal_wiring', label: 'Internal Wiring', icon: 'bi-bezier2', color: '#16a34a',
+          name: ['internal wiring', 'int wiring', 'internal connection', 'internal connection diagram', 'point to point', 'wiring diagram^0.5', 'wiring^0.5', 'เดินสายภายใน'],
+          content: ['internal wiring', 'internal connection', 'wire no^0.5', 'wire number^0.5', 'ferrule^0.5', 'point to point'] },
+        { id: 'external_wiring', label: 'External Wiring', icon: 'bi-plug-fill', color: '#ea580c',
+          name: ['external wiring', 'ext wiring', 'external connection', 'interconnection', 'inter connection', 'interconnection diagram', 'cable schedule', 'cable list', 'field wiring', 'เดินสายภายนอก'],
+          content: ['external wiring', 'external connection', 'interconnection', 'cable schedule', 'cable list', 'field wiring', 'customer terminal^0.5'] },
+        { id: 'mdu', label: 'MDU', icon: 'bi-cpu-fill', color: '#7c3aed',
+          name: ['mdu'],
+          content: ['mdu'] },
+        { id: 'bom', label: 'Bill of Material (BOM)', icon: 'bi-list-check', color: '#0891b2',
+          name: ['bom', 'bill of material', 'bill of materials', 'material list', 'parts list', 'part list', 'component list', 'equipment list', 'รายการวัสดุ', 'รายการอุปกรณ์'],
+          content: ['bill of material', 'bill of materials', 'parts list', 'part no^0.5', 'part number^0.5', 'qty^0.5', 'maker^0.5', 'manufacturer^0.5'],
+          fileTypes: { excel: 1 } },
+        { id: 'order', label: 'Order', icon: 'bi-receipt', color: '#b45309',
+          name: ['order', 'purchase order', 'po', 'sales order', 'work order', 'production order', 'job order', 'order sheet', 'order confirmation', 'ใบสั่ง', 'ใบสั่งซื้อ', 'ใบสั่งผลิต', 'ใบสั่งงาน'],
+          content: ['purchase order', 'sales order', 'order no', 'order number', 'po no', 'order date^0.5', 'delivery date^0.5', 'ใบสั่งซื้อ'] }
+      ]
+    },
+
+    // ---------- Branding (company logo shown in the header and sign-in screen) ----------
+    branding: {
+      companyName: 'DAIHEN',
+      logoUrl: 'assets/img/daihen-logo.webp'
+    },
+
     // ---------- Search ----------
     search: {
       pageSize: 10,

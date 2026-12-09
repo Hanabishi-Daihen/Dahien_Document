@@ -88,13 +88,21 @@
   };
 
   /** One search-result / document row. */
+  /** Engineering document category pill (Schematic Control, Enclosure, BOM, …). */
+  UI.categoryBadge = (d) => {
+    if (!d.doc_category || !DF.classifier) return '';
+    const c = DF.classifier.byId(d.doc_category); if (!c) return '';
+    const tip = (d.category_reason || []).join(', ');
+    return `<span class="df-cat-badge" style="--c:${esc(c.color)}" title="${esc('Auto-classified' + (d.category_confidence ? ' (' + d.category_confidence + ' confidence)' : '') + (tip ? ': ' + tip : ''))}"><i class="bi ${esc(c.icon)}"></i>${esc(c.label)}</span>`;
+  };
+
   UI.docRow = (d, { terms = [], selected = false, showSnippet = true } = {}) => `
     <div class="df-result ${selected ? 'selected' : ''}" data-doc="${esc(d.id)}">
       <div class="df-ficon">${UI.fileIcon(d.file_type)}</div>
       <div class="df-thumb d-none d-md-grid">${UI.fileIcon(d.file_type)}</div>
       <div class="flex-grow-1 min-w-0">
         <div class="d-flex align-items-center gap-2 flex-wrap">
-          <a href="#/document/${esc(d.id)}" class="df-result-title">${UI.highlight(d.name, terms)}</a>${UI.revisionBadges(d)}
+          <a href="#/document/${esc(d.id)}" class="df-result-title">${UI.highlight(d.name, terms)}</a>${UI.revisionBadges(d)}${UI.categoryBadge(d)}
         </div>
         <div class="df-result-path">/${esc(d.path.split('/').slice(0, -1).join('/'))}${d.path.includes('/') ? '/' : ''}</div>
         ${showSnippet && d.snippet ? `<div class="df-result-snippet">${UI.highlight(d.snippet, terms)}</div>` : ''}

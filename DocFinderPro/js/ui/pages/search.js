@@ -11,6 +11,7 @@
     if (p.dept) f.departments = list(p.dept);
     if (p.proj) f.projects = list(p.proj);
     if (p.approval) f.approval = list(p.approval);
+    if (p.cat) f.categories = list(p.cat);
     if (p.rs) f.revision_status = p.rs;
     if (p.rev) f.revision = p.rev;
     if (p.owner) f.owner = p.owner;
@@ -29,6 +30,7 @@
     if (f.departments && f.departments.length) p.dept = f.departments.join(',');
     if (f.projects && f.projects.length) p.proj = f.projects.join(',');
     if (f.approval && f.approval.length) p.approval = f.approval.join(',');
+    if (f.categories && f.categories.length) p.cat = f.categories.join(',');
     if (f.revision_status) p.rs = f.revision_status;
     if (f.revision) p.rev = f.revision;
     if (f.owner) p.owner = f.owner;
@@ -60,6 +62,13 @@
       const dateMode = !dm.from && !dm.to ? 'any' : (!dm.to && dm.from === isoDaysAgo(7)) ? '7' : (!dm.to && dm.from === isoDaysAgo(30)) ? '30' : 'custom';
       const group = (id, title, body, open = true) => `<div class="df-filter-group"><div class="ttl" data-bs-toggle="collapse" data-bs-target="#fg-${id}">${title}<i class="bi bi-chevron-${open ? 'up' : 'down'} fs-8"></i></div><div class="collapse ${open ? 'show' : ''}" id="fg-${id}">${body}</div></div>`;
       const facetList = (obj, sel, g, labeler) => Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, c]) => chk(g, k, esc(labeler ? labeler(k) : k), (sel || []).includes(k), c)).join('') || '<div class="fs-7 text-muted-2">—</div>';
+      const categoryList = (counts, sel) => {
+        const cats = DF.classifier.categories();
+        const rows = cats.map(c => [c.id, `<i class="bi ${esc(c.icon)}" style="color:${esc(c.color)}"></i> ${esc(c.label)}`, counts[c.id] || 0])
+          .concat([['_none', '<i class="bi bi-question-circle text-muted-2"></i> Unclassified', counts._none || 0]]);
+        return rows.map(([id, lbl, n]) => chk('cat', id, lbl, (sel || []).includes(id), n)).join('') +
+          '<div class="fs-8 text-muted-2 mt-1">Auto-classified from file name, folder and content. Search <code>cat:bom</code> also works.</div>';
+      };
       const srcName = (id) => res.source_names[id] || 'Unknown';
       const advOpen = !!params.adv;
 
@@ -78,6 +87,7 @@
           <div class="col-lg-3 collapse d-lg-block ${advOpen ? 'show' : ''}" id="df-filters-col">
             <div class="df-card"><div class="df-card-header"><h5>Filters</h5><a href="#/search?q=${encodeURIComponent(q)}" class="ms-auto fs-7">Clear All</a></div>
             <div class="df-card-body py-0" data-filters>
+              ${group('cat', 'Document Category', categoryList(fc.categories || {}, f.categories))}
               ${group('date', 'Date Modified', `
                 ${[['any', 'Any Time'], ['7', 'Last 7 Days'], ['30', 'Last 30 Days'], ['custom', 'Custom Range']].map(([v, l]) => `<div class="form-check"><input class="form-check-input" type="radio" name="dmode" value="${v}" id="dm-${v}" ${dateMode === v ? 'checked' : ''}><label class="form-check-label" for="dm-${v}">${l}</label></div>`).join('')}
                 <div class="d-flex gap-1 mt-1"><input type="date" class="form-control form-control-sm" data-k="mf" value="${esc(dm.from || '')}" aria-label="Modified from"><input type="date" class="form-control form-control-sm" data-k="mt" value="${esc(dm.to || '')}" aria-label="Modified to"></div>`)}
@@ -132,7 +142,7 @@
         const nf = { types: f.types };
         const v = (k) => { const i = el.querySelector(`[data-k=${k}]`); return i ? (i.type === 'checkbox' ? i.checked : i.value.trim()) : ''; };
         const groups = (g) => Array.from(el.querySelectorAll(`[data-g=${g}]:checked`)).map(i => i.value);
-        nf.approval = groups('approval'); nf.projects = groups('proj'); nf.departments = groups('dept'); nf.sources = groups('src');
+        nf.approval = groups('approval'); nf.categories = groups('cat'); nf.projects = groups('proj'); nf.departments = groups('dept'); nf.sources = groups('src');
         nf.revision_status = (el.querySelector('input[name=rs]:checked') || {}).value || '';
         nf.revision = v('rev'); nf.owner = v('owner'); nf.expired = v('expired');
         if (v('mf') || v('mt')) nf.date_modified = { from: v('mf'), to: v('mt') };

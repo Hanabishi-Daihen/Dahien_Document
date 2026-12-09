@@ -50,6 +50,8 @@
   U.sleep = (ms) => new Promise(r => setTimeout(r, ms));
   /** Yield to the event loop so long jobs keep the UI responsive. */
   U.yieldUI = () => new Promise(r => setTimeout(r, 0));
+  /** Small non-cryptographic string hash (FNV-1a) for change detection. */
+  U.hashString = (str) => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16); };
 
   U.toHex = (buf) => Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
   U.sha256 = async (data) => {

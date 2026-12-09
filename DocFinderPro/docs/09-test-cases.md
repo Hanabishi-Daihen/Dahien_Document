@@ -48,3 +48,14 @@ node tests/e2e.test.js
 | M-09 | Performance | 5–10 ผู้ใช้เปิดพร้อมกัน (แต่ละ browser) → share ไม่ช้าผิดปกติขณะ index |
 
 > หมายเหตุ: Playwright อ่านไฟล์ชื่อภาษาไทยผ่าน directory upload ไม่ได้ (ข้อจำกัดของเครื่องมือทดสอบ ไม่ใช่ของแอป) จึงทดสอบชื่อไทยด้วย tokenizer โดยตรง + M-08
+
+## 12. Company logo + document category classification (automated, `tests/e2e.test.js` §12)
+
+| # | Case | Expected |
+|---|------|----------|
+| 12.1 | Header after login | Company logo image loads |
+| 12.2 | Classify sample names (Schematic diagram, Control drawing, LCC internal wiring, External connection, Encloser outline, MDU sheet, BOM xlsx, PO Purchase Order) | Each maps to its category |
+| 12.3 | File with no name hint in folder `3 Internal Wiring`, or with "internal wiring" repeated in its text | Internal Wiring |
+| 12.4 | "Power supply notes.pdf", "CD-PP1009D-01.dwg" | Unclassified (no guessing; "po" ≠ "power") |
+| 12.5 | Filters → Document Category → Enclosure | Only enclosure documents; counts shown; URL has `cat=enclosure` |
+| 12.6 | Query `cat:enclosure` | Same results as the filter |

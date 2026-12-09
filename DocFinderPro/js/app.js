@@ -40,7 +40,9 @@
       await DF.search.init();
       DF.ai.schedule();
       scheduleRescan();
-      DF.events.on('settings:changed', (s) => { if (s === 'indexing') scheduleRescan(); });
+      DF.events.on('settings:changed', (s) => { if (s === 'indexing') scheduleRescan(); if (s === 'classification') DF.classifier.reclassifyAll(); });
+      // Classify documents indexed before categories existed / after rules changed (background, no re-sync needed)
+      setTimeout(() => DF.classifier.reclassifyAll().catch(e => DF.log.warn('classifier', e.message)), 1500);
       DF.audit.purgeOld().catch(() => {});
       DF.notify.prune().catch(() => {});
       await DF.shell.start();

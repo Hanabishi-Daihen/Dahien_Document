@@ -27,7 +27,7 @@
       n: T.termFreq(d.name),
       i: T.termFreq([d.document_numbers || [], d.project_numbers || [], d.revision ? ['rev ' + d.revision] : []].flat().join(' ')),
       p: T.termFreq(d.path.split('/').slice(0, -1).join(' ') + ' ' + (d.department || '')),
-      t: T.termFreq((d.tags || []).join(' ') + ' ' + (d.title || ''))
+      t: T.termFreq((d.tags || []).join(' ') + ' ' + (d.title || '') + ' ' + (d.doc_category && DF.classifier ? DF.classifier.label(d.doc_category) : ''))
     };
   }
 
@@ -126,7 +126,7 @@
     const out = { phrases: [], exclude: [], fields: {}, text: '' };
     let s = String(q || '').slice(0, 500);
     s = s.replace(/"([^"]+)"/g, (_, p) => { out.phrases.push(p.trim()); return ' ' + p + ' '; });
-    s = s.replace(/(^|\s)(project|type|ext|rev|dept|owner|docno|source):(\S+)/gi, (_, sp, k, v) => { out.fields[k.toLowerCase()] = v; return ' '; });
+    s = s.replace(/(^|\s)(project|type|ext|rev|dept|owner|docno|source|cat|category):(\S+)/gi, (_, sp, k, v) => { out.fields[k.toLowerCase()] = v; return ' '; });
     s = s.replace(/(^|\s)-(\S+)/g, (_, sp, w) => { out.exclude.push(...T.tokenize(w)); return ' '; });
     out.text = s.trim();
     out.terms = Array.from(new Set(T.tokenize(out.text)));
@@ -168,7 +168,7 @@
     return (!r.from || d >= r.from) && (!r.to || d <= r.to);
   }
 
-  function passFilters(d, f, pq, skipType) {
+  function passFilters(d, f, pq, skipType, skipCat) {
     if (!f.include_deleted && d.status === 'deleted') return false;
     if (f.only_deleted && d.status !== 'deleted') return false;
     if (!skipType && f.types && f.types.length && !f.types.includes(d.file_type)) return false;
@@ -176,6 +176,7 @@
     if (f.departments && f.departments.length && !f.departments.includes(d.department)) return false;
     if (f.projects && f.projects.length && !(d.project_numbers || []).some(p => f.projects.includes(p))) return false;
     if (f.approval && f.approval.length && !f.approval.includes(d.approval_status)) return false;
+    if (!skipCat && f.categories && f.categories.length && !f.categories.includes(d.doc_category || '_none')) return false;
     if (f.owner && !String(d.owner || '').toLowerCase().includes(String(f.owner).toLowerCase())) return false;
     if (f.revision && String(d.revision || '').toUpperCase() !== String(f.revision).toUpperCase()) return false;
     if (f.revision_status === 'latest' && !d.is_latest_revision) return false;
@@ -196,6 +197,12 @@
     if (fl.owner && !String(d.owner || '').toLowerCase().includes(fl.owner.toLowerCase())) return false;
     if (fl.docno && !(d.document_numbers || []).some(x => x.toLowerCase().includes(fl.docno.toLowerCase()))) return false;
     if (fl.source && d.source_id !== fl.source) return false;
+    const cat = fl.cat || fl.category;
+    if (cat) {
+      const want = cat.toLowerCase().replace(/[_\-]+/g, ' ');
+      const c = d.doc_category; const lbl = c && DF.classifier ? DF.classifier.label(c).toLowerCase() : '';
+      if (!c || !(c.replace(/_/g, ' ') === want || lbl === want || lbl.startsWith(want) || lbl.includes('(' + want + ')'))) return false;
+    }
     return true;
   }
 
@@ -288,14 +295,18 @@
     }
 
     // filters + PERMISSION check, then type facet before type filter
-    const typeFacet = {}; let items = [];
+    const typeFacet = {}, catFacet = {}; let items = [];
     const now = Date.now();
     for (const [num, s] of scores) {
       const d = docs.get(num); if (!d) continue;
-      if (!passFilters(d, f, pq, true)) continue;
+      if (!passFilters(d, f, pq, true, true)) continue;
       if (!canAccess(d)) continue;
-      typeFacet[d.file_type] = (typeFacet[d.file_type] || 0) + 1;
-      if (f.types && f.types.length && !f.types.includes(d.file_type)) continue;
+      const ck = d.doc_category || '_none';
+      const typeOk = !(f.types && f.types.length) || f.types.includes(d.file_type);
+      const catOk = !(f.categories && f.categories.length) || f.categories.includes(ck);
+      if (catOk) typeFacet[d.file_type] = (typeFacet[d.file_type] || 0) + 1;
+      if (typeOk) catFacet[ck] = (catFacet[ck] || 0) + 1;
+      if (!typeOk || !catOk) continue;
       let score = s;
       if (mode !== 'browse') {
         const age = d.modified_at ? (now - new Date(d.modified_at).getTime()) / 86400000 : 3650;
@@ -319,7 +330,7 @@
     }
 
     sortItems(items, p.sort || (mode === 'browse' ? 'modified_desc' : 'relevance'));
-    const facets = { types: typeFacet, departments: {}, projects: {}, sources: {}, approval: {} };
+    const facets = { types: typeFacet, departments: {}, projects: {}, sources: {}, approval: {}, categories: catFacet };
     for (const it of items) {
       const d = it.doc;
       facets.departments[d.department] = (facets.departments[d.department] || 0) + 1;

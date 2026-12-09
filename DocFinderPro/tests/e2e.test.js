@@ -223,6 +223,40 @@ os.remove(os.path.join(root,'HR/Salary/Salary_2025.csv'))`]);
   check('Back button returns to previous page', (await page.evaluate(() => location.hash)) === '#/search?q=wiring', await page.evaluate(() => location.hash));
   const tz = await page.evaluate(() => [DF.extractors.pdfDate("D:20261031170600+07'00'"), DF.extractors.pdfDate('D:20261031100600Z')]);
   check('PDF date honours timezone offset', tz[0] === '2026-10-31T10:06:00.000Z' && tz[1] === '2026-10-31T10:06:00.000Z', tz);
+
+  console.log('12. Company logo + document category classification');
+  await page.goto(base + '#/home'); await page.waitForTimeout(300);
+  check('company logo is shown in the header', await page.evaluate(() => { const i = document.querySelector('.df-brand img.df-company-logo'); return !!i && i.complete && i.naturalWidth > 0; }));
+  const cls = await page.evaluate(() => {
+    const c = (name, path = 'Projects/PP1009D/' + name, text = '', file_type = 'pdf') => DF.classifier.classify({ name, path, text, file_type }).category;
+    return {
+      schematic: c('PP1009D01 Schematic diagram2026-10-31.pdf'),
+      control: c('Control drawing PP1009D (3-12-2026).pdf'),
+      internal: c('LCC internal wiring.xlsm', undefined, '', 'excel'),
+      external: c('External connection diagram PP1009D.pdf'),
+      enclosure: c('Encloser outline LCC.pdf'),
+      mdu: c('MDU setting sheet.pdf'),
+      bom: c('BOM_PP1009D.xlsx', undefined, 'Item Part No Description Qty Maker', 'excel'),
+      order: c('PO-PP1009D Purchase Order.pdf'),
+      byFolder: c('Sheet 01.pdf', 'PP1009D/3 Internal Wiring/Sheet 01.pdf'),
+      byContent: c('CD-PP1009D-05.pdf', 'PP1009D/2 Drawing/CD-PP1009D-05.pdf', 'INTERNAL WIRING DIAGRAM sheet 1 ... internal wiring sheet 2 ... internal wiring sheet 3'),
+      power: c('Power supply notes.pdf', 'General/Power supply notes.pdf'),
+      none: c('CD-PP1009D-01.dwg', 'PP01009D/2 Drawing/AUTOCAD_PP1009D/CD-PP1009D-01.dwg', '', 'cad')
+    };
+  });
+  check('classifier recognises the 7 engineering categories', cls.schematic === 'schematic' && cls.control === 'schematic' && cls.internal === 'internal_wiring' && cls.external === 'external_wiring' && cls.enclosure === 'enclosure' && cls.mdu === 'mdu' && cls.bom === 'bom' && cls.order === 'order', cls);
+  check('classifier uses folder and content signals', cls.byFolder === 'internal_wiring' && cls.byContent === 'internal_wiring', cls);
+  check('classifier does not guess without evidence ("po" ≠ "power")', cls.power === null && cls.none === null, cls);
+  await page.evaluate(() => DF.classifier.reclassifyAll(true));
+  await page.goto(base + '#/search?q='); await page.waitForSelector('[data-g=cat]');
+  const encN = await page.evaluate(() => { const i = document.querySelector('[data-g=cat][value=enclosure]'); return i ? i.closest('.form-check').textContent : ''; });
+  check('Document Category filter lists categories with counts', /Enclosure\s*\(2\)/.test(encN), encN);
+  await page.click('[data-g=cat][value=enclosure]'); await page.waitForTimeout(600);
+  const encRes = await page.evaluate(() => Array.from(document.querySelectorAll('.df-result-title')).map(a => a.textContent)); const encHash = await page.evaluate(() => location.hash);
+  check('filtering by Enclosure returns only panel layouts', encRes.length === 2 && encRes.every(n => /Panel_Layout/.test(n)) && encHash.includes('cat=enclosure'), { encRes, encHash });
+  check('category badge shown on results', await page.evaluate(() => !!document.querySelector('.df-result .df-cat-badge')));
+  const viaOp = (await search('cat:enclosure')).total;
+  check('cat: search operator works', viaOp === 2, viaOp);
   check('no uncaught page errors', errors.filter(e => !/favicon|ERR_FILE_NOT_FOUND|localhost:9|ERR_UNSAFE_PORT/.test(e)).length === 0, errors);
   await browser.close();
   console.log(`\n${passed} passed, ${failed} failed`);

@@ -48,3 +48,22 @@ Favorites & Watchlist · Saved Searches (และประวัติการ
 
 ## AI Assistant (Phase 3)
 ถามเป็นภาษาไทย/อังกฤษ คำตอบอ้างอิง [S1], [S2] พร้อมชื่อไฟล์ revision และหน้า — ถ้าไม่มีหลักฐานจะตอบว่า "ไม่พบข้อมูลสนับสนุน" AI อ่านอย่างเดียว ไม่แก้ไข/ลบไฟล์
+
+## Document Category (การจำแนกประเภทเอกสารอัตโนมัติ)
+
+ระบบจัดเอกสารแต่ละไฟล์เข้าหมวดโดยอัตโนมัติ: **Schematic Control, Enclosure, Internal Wiring, External Wiring, MDU, Bill of Material (BOM), Order** (ไฟล์ที่ไม่มีหลักฐานพอจะอยู่ใน *Unclassified* — ระบบจะไม่เดา)
+
+- **การให้คะแนน:** ระบบให้คะแนนจากคำสำคัญใน **ชื่อไฟล์ (x3)**, **ชื่อโฟลเดอร์ (x2)**, **Title ของเอกสาร (x2)** และ **ข้อความในไฟล์ (x1; คำที่ซ้ำหลายครั้ง เช่นใน title block ของแบบ นับได้ถึง x2)**
+- **วิธีใช้ในหน้า Search:**
+  - ใช้กลุ่ม **Document Category** ในแผง Filters
+  - หรือพิมพ์ `cat:bom`, `cat:internal_wiring`, `cat:enclosure` ในช่องค้นหา
+  - ค้นหาด้วยชื่อหมวด เช่น "internal wiring" ก็ได้เช่นกัน
+- **ดูเหตุผลการจำแนก:** หน้า Document → Overview แสดงหมวด ระดับความมั่นใจ และคำที่ทำให้ระบบจัดหมวดนั้น หรือนำเมาส์ไปชี้ที่ป้ายหมวดในผลค้นหา
+- **ปรับกฎ (Admin):**
+  - ไปที่ Admin Panel → Settings → **Classification** แล้วเพิ่มหรือแก้คำสำคัญได้ เช่น ชื่อเต็มของ MDU ที่ใช้ในบริษัท หรือรหัสนำหน้าไฟล์
+  - `"term^0.5"` = ลดน้ำหนักคำนั้น
+  - เมื่อกด Save ระบบจะจัดหมวดเอกสารทั้งหมดใหม่ทันที โดยไม่ต้อง Sync
+
+## Company logo
+
+ตั้งค่าที่ Admin Panel → Settings → **Branding** (`logoUrl` = path ของรูปภายในโฟลเดอร์แอป เช่น `assets/img/daihen-logo.webp`)
