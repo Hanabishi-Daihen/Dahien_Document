@@ -18,6 +18,110 @@
     };
   }
 
+  // ---------- Index scope + analysis ----------
+  const MODE_INFO = {
+    important: ['Important documents only', 'Recommended for large shares. Opens only files whose <b>name or folder</b> matches a document category (Schematic, BOM, Order, …). All other files are still found by name, folder and project.'],
+    all: ['All readable files', 'Opens every PDF / Excel / Word file to search inside it. Slowest on large shares.'],
+    none: ['Never open files', 'Fastest. Files are found by name, folder and project only.']
+  };
+  const READABLE_TYPES = () => Object.entries(DF.FILE_TYPES).filter(([, t]) => t.exts.some(e => DF.extractors.EXTRACTABLE.has(e)));
+  const gb = (b) => U.formatBytes(b || 0);
+  const scopeSummary = (s) => {
+    const sc = s.scope_effective || {}; const bits = [MODE_INFO[sc.content] ? MODE_INFO[sc.content][0] : sc.content];
+    if ((sc.skipFolders || []).length) bits.push(`${sc.skipFolders.length} folder rule${sc.skipFolders.length > 1 ? 's' : ''} skipped`);
+    if ((sc.skipExtensions || []).length) bits.push('skip .' + sc.skipExtensions.join(', .'));
+    return bits.join(' · ') + (s.scope_inherited ? ' (default)' : '');
+  };
+
+  function planTiles(plan, note) {
+    if (!plan) return '';
+    const tile = (cls, icon, label, v, hint) => `<div class="col-4"><div class="border rounded p-2 h-100 ${cls}"><div class="fs-8 text-muted-2"><i class="bi ${icon}"></i> ${label}</div><div class="fw-semibold">${(v.files || 0).toLocaleString()} files</div><div class="fs-8">${gb(v.bytes)} ${hint}</div></div></div>`;
+    return `<div class="row g-2 mb-1" data-plan>${tile('df-plan-read', 'bi-file-earmark-text', 'Read content', plan.content, 'to download')}${tile('', 'bi-tag', 'Name &amp; metadata only', plan.meta, 'not opened')}${tile('', 'bi-slash-circle', 'Not indexed', plan.skip, 'skipped')}</div>${note ? `<div class="fs-8 text-muted-2">${note}</div>` : ''}`;
+  }
+
+  function analysisHtml(a) {
+    if (!a) return `<p class="fs-7 text-muted-2 mb-2">Lists every file of this source <b>without opening any file</b> (name, size and date only) and shows what the scope on the left would read. On a large share this takes a few minutes.</p>`;
+    const folderRows = a.folders.slice(0, 25).map(f => `<tr><td class="text-truncate" style="max-width:260px" title="${esc(f.path)}">${f.depth > 1 ? '<span class="text-muted-2 ms-2">└ </span>' : ''}${esc(f.depth > 1 ? f.path.split('/').pop() : f.path)}</td><td class="text-end">${f.files.toLocaleString()}</td><td class="text-end text-nowrap">${gb(f.bytes)}</td><td class="text-end"><button class="btn btn-link btn-sm p-0" data-skipdir="${esc(f.path)}" title="Do not index this folder">Skip</button></td></tr>`).join('');
+    return `<div class="fs-7 mb-2"><b>${a.files.toLocaleString()}</b> files · <b>${gb(a.bytes)}</b> · analysed ${U.timeAgo(a.at)} in ${Math.round(a.elapsed_ms / 1000)} s${a.complete ? '' : ' <span class="badge text-bg-warning">stopped early</span>'}</div>
+      <div data-plan-box>${planTiles(a.plan)}</div>
+      <div class="row g-3 mt-1">
+        <div class="col-md-6"><div class="fw-semibold fs-7 mb-1">By file type</div><table class="table table-sm fs-7 mb-0"><thead><tr><th>Type</th><th class="text-end">Files</th><th class="text-end">Size</th></tr></thead><tbody>
+          ${a.types.map(t => `<tr><td>${UI.fileIcon(t.type)} ${esc(t.label)}${t.readable ? '' : ' <span class="fs-8 text-muted-2">(never opened)</span>'}</td><td class="text-end">${t.files.toLocaleString()}</td><td class="text-end text-nowrap">${gb(t.bytes)}</td></tr>`).join('')}</tbody></table>
+          <div class="fw-semibold fs-7 mt-2 mb-1">Extensions</div><div class="fs-8">${a.exts.map(e => `<span class="badge text-bg-light border me-1 mb-1">.${esc(e.ext)} ${e.files.toLocaleString()} · ${gb(e.bytes)}</span>`).join('')}</div>
+          ${a.categories.length ? `<div class="fw-semibold fs-7 mt-2 mb-1">Important documents found by name/folder</div><div>${a.categories.map(c => `${UI.categoryBadge({ doc_category: c.id })} <span class="fs-8 me-2">${c.files.toLocaleString()}</span>`).join('')}</div>` : ''}</div>
+        <div class="col-md-6"><div class="fw-semibold fs-7 mb-1">Largest folders</div><div class="df-table-wrap" style="max-height:320px"><table class="table table-sm fs-7 mb-0"><thead><tr><th>Folder</th><th class="text-end">Files</th><th class="text-end">Size</th><th></th></tr></thead><tbody>${folderRows}</tbody></table></div></div>
+      </div>
+      ${a.warnings && a.warnings.length ? `<div class="fs-8 text-warning mt-2">${a.warnings.length} folder(s) could not be read, e.g. ${esc(a.warnings[0])}</div>` : ''}`;
+  }
+
+  function scopeModal(s) {
+    const sc = s.scope_effective;
+    const d = UI.modal({
+      title: `Index scope — ${esc(s.name)}`, size: 'xl',
+      body: `<div class="row g-4">
+        <div class="col-lg-5"><form data-scope>
+          <div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" id="sc-inh" name="inherit" ${s.scope_inherited ? 'checked' : ''}><label class="form-check-label fs-7" for="sc-inh">Use the default scope from Settings</label></div>
+          <fieldset data-fields>
+          <div class="fw-semibold mb-1">Which files are opened to search inside them?</div>
+          ${['important', 'all', 'none'].map(m => `<label class="df-scope-opt d-block border rounded p-2 mb-2"><input class="form-check-input me-1" type="radio" name="content" value="${m}" ${sc.content === m ? 'checked' : ''}> <b>${MODE_INFO[m][0]}</b><div class="fs-8 text-muted-2 ms-4">${MODE_INFO[m][1]}</div></label>`).join('')}
+          <div class="fw-semibold mt-3 mb-1">File types whose text may be read</div>
+          <div class="d-flex flex-wrap gap-3 fs-7">${READABLE_TYPES().map(([k, t]) => `<div class="form-check"><input class="form-check-input" type="checkbox" name="contentTypes" value="${k}" id="sct-${k}" ${(sc.contentTypes || []).includes(k) ? 'checked' : ''}><label class="form-check-label" for="sct-${k}">${esc(t.label)} <span class="text-muted-2">(${t.exts.filter(e => DF.extractors.EXTRACTABLE.has(e)).map(e => '.' + e).join(' ')})</span></label></div>`).join('')}</div>
+          <div class="fs-8 text-muted-2 mt-1">Images, DWG and old .xls/.doc files are never opened — they are always found by name, folder and date.</div>
+          <label class="form-label fw-semibold mt-3 mb-1">Folders not indexed at all <span class="fw-normal fs-8 text-muted-2">(one per line · a folder name anywhere, or a path from the top of the source · * = anything)</span></label>
+          <textarea class="form-control font-monospace fs-7" rows="4" name="skipFolders" placeholder="Backup&#10;*Old*&#10;Photos&#10;2015/Archive">${esc((sc.skipFolders || []).join('\n'))}</textarea>
+          <label class="form-label fw-semibold mt-3 mb-1">File types not indexed at all <span class="fw-normal fs-8 text-muted-2">(extensions, comma separated)</span></label>
+          <input class="form-control fs-7" name="skipExtensions" placeholder="bak, zip" value="${esc((sc.skipExtensions || []).join(', '))}">
+          </fieldset>
+        </form></div>
+        <div class="col-lg-7"><div class="d-flex align-items-center mb-2"><h6 class="mb-0"><i class="bi bi-bar-chart"></i> Source analysis</h6>
+          <button class="btn btn-sm btn-outline-primary ms-auto" data-analyze ${s.status.state === 'online' ? '' : 'disabled title="Connect the source first"'}><i class="bi bi-search"></i> ${s.analysis ? 'Analyze again' : 'Analyze this source'}</button></div>
+          <div data-progress class="d-none alert alert-light border fs-7"></div>
+          <div data-analysis>${analysisHtml(s.analysis)}</div>
+          ${s.status.state !== 'online' ? `<div class="fs-8 text-muted-2">Connect the source to analyse it (${esc(s.status.message)}).</div>` : ''}
+        </div></div>`,
+      footer: `<span class="fs-8 text-muted-2 me-auto">Applies from the next sync. Files that move to another level are re-processed; files in skipped folders are removed from the index (not from the server).</span><button class="btn btn-light" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" data-save>Save scope</button>`
+    });
+    const f = d.el.querySelector('[data-scope]');
+    const read = () => ({
+      content: (f.querySelector('[name=content]:checked') || {}).value || 'all',
+      contentTypes: Array.from(f.querySelectorAll('[name=contentTypes]:checked')).map(i => i.value),
+      skipFolders: f.skipFolders.value.split('\n').map(x => x.trim()).filter(Boolean),
+      skipExtensions: f.skipExtensions.value.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean)
+    });
+    const syncInherit = () => { f.querySelector('[data-fields]').disabled = f.inherit.checked; };
+    let haveItems = false;
+    const estimate = U.debounce(async () => {
+      const box = d.el.querySelector('[data-plan-box]'); if (!box) return;
+      const scope = f.inherit.checked ? DF.settings.get().indexing.scope : read();
+      const r = await DF.api.request('POST', `/admin/sources/${s.id}/scope/estimate`, { scope });
+      if (r.ok && r.data) { haveItems = true; box.innerHTML = planTiles(r.data, 'Updates as you change the scope.'); }
+      else if (!haveItems) box.innerHTML = planTiles(s.analysis && s.analysis.plan, 'Showing the saved scope. Analyze again to preview changes live.');
+    }, 250);
+    f.addEventListener('input', estimate); f.addEventListener('change', () => { syncInherit(); estimate(); });
+    syncInherit(); estimate();
+    const bindSkip = () => d.el.querySelectorAll('[data-skipdir]').forEach(b => b.onclick = () => {
+      f.inherit.checked = false; syncInherit();
+      const lines = f.skipFolders.value.split('\n').map(x => x.trim()).filter(Boolean);
+      if (!lines.includes(b.dataset.skipdir)) lines.push(b.dataset.skipdir);
+      f.skipFolders.value = lines.join('\n'); estimate();
+    });
+    bindSkip();
+    d.el.querySelector('[data-analyze]').onclick = async (ev) => {
+      const btn = ev.currentTarget; btn.disabled = true;
+      const pr = d.el.querySelector('[data-progress]'); pr.classList.remove('d-none');
+      pr.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Listing files…';
+      const off = DF.events.on('scope:analyze', (p) => { if (p.source_id === s.id) pr.innerHTML = `<div class="d-flex align-items-center gap-2"><span class="spinner-border spinner-border-sm"></span> <b>${p.files.toLocaleString()}</b> files · ${gb(p.bytes)} <button class="btn btn-sm btn-outline-secondary ms-auto py-0" data-stop>Stop</button></div><div class="fs-8 text-muted-2 text-truncate">${esc(p.current)}</div>`; const st = pr.querySelector('[data-stop]'); if (st) st.onclick = () => DF.api.request('POST', '/admin/scope/analyze/cancel'); });
+      const a = await UI.call('POST', `/admin/sources/${s.id}/analyze`);
+      off(); pr.classList.add('d-none'); btn.disabled = false;
+      if (!a) return;
+      s.analysis = a; d.el.querySelector('[data-analysis]').innerHTML = analysisHtml(a); haveItems = false; bindSkip(); estimate();
+    };
+    d.el.querySelector('[data-save]').onclick = async () => {
+      const body = f.inherit.checked ? { inherit: true } : { scope: read() };
+      if (await UI.call('PUT', `/admin/sources/${s.id}/scope`, body)) { d.close(); UI.toast('Index scope saved — applied at the next sync', 'success'); DF.shell.reload(); }
+    };
+  }
+
   function addModal(connectors) {
     const d = UI.modal({
       title: 'Add document source', size: 'lg',
@@ -69,6 +173,7 @@
             <div class="df-card-body fs-7">
               <div class="row g-2 mb-2"><div class="col-6"><span class="text-muted-2">Folder:</span> ${esc(s.folder_name || (s.graph && (s.graph.site_url || s.graph.kind)) || '-')}</div><div class="col-6"><span class="text-muted-2">Documents:</span> ${(s.document_count || 0).toLocaleString()}</div>
                 <div class="col-6"><span class="text-muted-2">Last sync:</span> ${s.last_sync_at ? U.timeAgo(s.last_sync_at) : 'never'}</div><div class="col-6"><span class="text-muted-2">Access:</span> ${(s.allowed_roles || []).length || (s.allowed_users || []).length ? esc([...(s.allowed_roles || []), ...(s.allowed_users || []).map(() => 'user')].join(', ')) : 'All users'}</div></div>
+              <div class="mb-1"><span class="text-muted-2">Index scope:</span> ${esc(scopeSummary(s))}${s.analysis ? ` <span class="text-muted-2">· analysed: ${s.analysis.files.toLocaleString()} files, ${gb(s.analysis.bytes)}</span>` : ''}</div>
               <div class="text-muted-2">${esc(s.status.message)}</div>
               ${s.last_error ? `<div class="text-danger mt-1"><i class="bi bi-exclamation-triangle"></i> ${esc(s.last_error)}</div>` : ''}
               <div class="d-flex flex-wrap gap-2 mt-3">
@@ -76,7 +181,8 @@
                 ${canConnect && s.type !== 'upload' && s.status.state !== 'online' && s.status.state !== 'disabled' ? `<button class="btn btn-sm btn-primary" data-connect="${esc(s.id)}"><i class="bi bi-plug"></i> Connect</button>` : ''}
                 ${canRun && ['local', 'network'].includes(s.type) ? `<button class="btn btn-sm btn-outline-secondary" data-pick="${esc(s.id)}"><i class="bi bi-folder2-open"></i> Change folder</button>` : ''}
                 ${canRun ? `<button class="btn btn-sm btn-outline-primary" data-sync="${esc(s.id)}" ${s.status.state === 'online' ? '' : 'disabled'}><i class="bi bi-arrow-repeat"></i> Sync now</button>` : ''}
-                ${isAdmin ? `<button class="btn btn-sm btn-outline-secondary" data-access="${esc(s.id)}"><i class="bi bi-shield-lock"></i> Access</button>
+                ${isAdmin ? `<button class="btn btn-sm btn-outline-secondary" data-scope="${esc(s.id)}"><i class="bi bi-funnel"></i> Scope &amp; analysis</button>
+                <button class="btn btn-sm btn-outline-secondary" data-access="${esc(s.id)}"><i class="bi bi-shield-lock"></i> Access</button>
                 <button class="btn btn-sm btn-outline-secondary" data-toggle="${esc(s.id)}" data-en="${s.enabled ? 0 : 1}">${s.enabled ? 'Disable' : 'Enable'}</button>
                 <button class="btn btn-sm btn-outline-danger ms-auto" data-del="${esc(s.id)}"><i class="bi bi-trash"></i></button>` : ''}
               </div>
@@ -94,6 +200,7 @@
       el.querySelectorAll('[data-sync]').forEach(b => b.onclick = async () => { if (await UI.call('POST', `/admin/sources/${b.dataset.sync}/sync`)) { UI.toast('Indexing queued — see Indexing Monitor', 'success'); } });
       el.querySelectorAll('[data-snap]').forEach(i => i.onchange = async () => { const r = await UI.call('POST', `/admin/sources/${i.dataset.snap}/snapshot`, { files: Array.from(i.files) }); if (r) { UI.toast(`${r.files} files loaded — indexing…`, 'success'); await UI.call('POST', `/admin/sources/${i.dataset.snap}/sync`); DF.shell.reload(); } });
       el.querySelectorAll('[data-access]').forEach(b => b.onclick = () => accessModal(find(b.dataset.access), users));
+      el.querySelectorAll('[data-scope]').forEach(b => b.onclick = () => scopeModal(find(b.dataset.scope)));
       el.querySelectorAll('[data-toggle]').forEach(b => b.onclick = async () => { await UI.call('PUT', `/admin/sources/${b.dataset.toggle}`, { enabled: b.dataset.en === '1' }); DF.shell.reload(); });
       el.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
         const s = find(b.dataset.del);

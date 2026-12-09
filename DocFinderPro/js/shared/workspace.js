@@ -178,7 +178,7 @@
     if (/^\/admin\/roles/.test(path)) return ['roles'];
     if (/^\/admin\/settings/.test(path)) return ['settings'];
     if (/^\/admin\/policies/.test(path)) return ['policies'];
-    if (/^\/admin\/sources(\/[^/]+)?$/.test(path)) return ['sources'];
+    if (/^\/admin\/sources(\/[^/]+)?(\/scope)?$/.test(path)) return ['sources'];
     return [];
   }
   DF.events.on('api:write', ({ path }) => {

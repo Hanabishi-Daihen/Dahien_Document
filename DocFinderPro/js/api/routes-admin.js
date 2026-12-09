@@ -18,7 +18,7 @@
     const list = await DF.db.getAll('document_sources'); const out = [];
     for (const s of list) {
       const h = await DF.db.get('source_handles', s.id);
-      out.push(Object.assign({}, s, { status: await DF.connectors.statusOf(s), folder_name: h ? h.folder_name : null }));
+      out.push(Object.assign({}, s, { status: await DF.connectors.statusOf(s), folder_name: h ? h.folder_name : null, scope_effective: DF.scope.clean(s.scope || DF.settings.get().indexing.scope), scope_inherited: !s.scope }));
     }
     return out.sort((a, b) => a.created_at.localeCompare(b.created_at));
   });
@@ -74,6 +74,39 @@
     DF.indexer.enqueue(s.id, DF.auth.current().username);
     return { queued: true };
   });
+
+  // ---------- index scope & source analysis ----------
+  function validScope(sc) {
+    if (sc.content !== undefined && !DF.scope.MODES.includes(sc.content)) throw err(400, `content must be one of: ${DF.scope.MODES.join(', ')}`);
+    for (const k of ['contentTypes', 'skipFolders', 'skipExtensions']) if (sc[k] !== undefined && !(Array.isArray(sc[k]) && sc[k].every(x => typeof x === 'string' && x.length <= 200) && sc[k].length <= 500)) throw err(400, `${k} must be a list of text values`);
+    const bad = (sc.contentTypes || []).filter(t => !DF.FILE_TYPES[t]); if (bad.length) throw err(400, `Unknown file type: ${bad.join(', ')}`);
+  }
+  route('PUT', '/admin/sources/{id}/scope', { perm: 'sources.manage', schema: { id: { type: 'uuid', required: true }, scope: { type: 'object' }, inherit: { type: 'bool', default: false } } }, async ({ input }) => {
+    const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
+    if (input.inherit) delete s.scope;
+    else { if (!input.scope) throw err(400, 'scope is required'); validScope(input.scope); s.scope = DF.scope.clean(input.scope); }
+    if (s.analysis) s.analysis.plan = DF.scope.estimate(s.id, DF.scope.of(s)) || s.analysis.plan;
+    await DF.db.put('document_sources', s);
+    await DF.audit.log('source.scope', { id: s.id, name: s.name, scope: s.scope || 'default' });
+    DF.events.emit('sources:changed');
+    return Object.assign({}, s, { scope_effective: DF.scope.of(s) });
+  });
+  route('POST', '/admin/sources/{id}/scope/estimate', { perm: 'sources.manage', schema: { id: { type: 'uuid', required: true }, scope: { type: 'object', required: true } } }, async ({ input }) => {
+    validScope(input.scope);
+    return DF.scope.estimate(input.id, input.scope);     // null when this source has not been analysed in this session
+  });
+  route('POST', '/admin/sources/{id}/analyze', { perm: 'sources.manage', schema: { id: { type: 'uuid', required: true } } }, async ({ input }) => {
+    const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
+    const st = await DF.connectors.statusOf(s);
+    if (st.state !== 'online') throw err(409, st.message);
+    const result = await DF.scope.analyze(s);
+    const fresh = await DF.db.get('document_sources', s.id);
+    if (fresh) { fresh.analysis = result; await DF.db.put('document_sources', fresh); }
+    await DF.audit.log('source.analyze', { id: s.id, name: s.name, files: result.files, bytes: result.bytes, complete: result.complete });
+    return result;
+  });
+  route('POST', '/admin/scope/analyze/cancel', { perm: 'sources.manage' }, async () => { DF.scope.cancelAnalyze(); return true; });
+  route('GET', '/admin/scope/analyze/status', { perm: 'sources.view' }, async () => DF.scope.analyzing());
 
   // ---------- indexing ----------
   route('GET', '/admin/indexing/status', { perm: 'sources.view' }, async () => {
@@ -195,6 +228,10 @@
           if (c.icon !== undefined && !/^bi-[a-z0-9-]+$/.test(c.icon)) throw err(400, `${c.id}.icon must be a Bootstrap Icons class (bi-…)`);
         }
       }
+    }
+    if (input.section === 'indexing' && input.value.scope !== undefined) {
+      if (!input.value.scope || typeof input.value.scope !== 'object') throw err(400, 'indexing.scope must be an object');
+      validScope(input.value.scope); input.value.scope = DF.scope.clean(input.value.scope);
     }
     if (input.section === 'branding' && input.value.logoUrl && !/^(data:image\/(png|jpeg|webp|gif|svg\+xml);base64,|(?![a-z]+:)[\w./ -]+\.(png|jpe?g|webp|gif|svg)$)/i.test(input.value.logoUrl)) throw err(400, 'logoUrl must be an image path inside the app folder (e.g. assets/img/logo.png) or a data:image URL');
     await DF.settings.save(input.section, input.value);

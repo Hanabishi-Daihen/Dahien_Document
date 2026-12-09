@@ -86,3 +86,14 @@ node tests/e2e.test.js
 | 14.7 | Change one document, publish | Generation +1; reader downloads only a few files and finds the new text |
 | 14.8 | Reader previews a document | PC A sees the audit entry (`remote_client`) |
 | 14.9 | Shared Workspace tab on reader | Shows "Reader" |
+
+## 15. Index scope & source analysis (automated, §15)
+
+| # | Case | Expected |
+|---|------|----------|
+| 15.1 | Analyze source | Counts by type/folder; no file opened (`arrayBuffer` not called) |
+| 15.2 | Switch to "Never open files" | Estimate shows 0 files to read, live |
+| 15.3 | Skip on a folder row | Folder added to skipped folders |
+| 15.4 | Save "important only" + skip `References/IEC`, `*Salary*`; sync | Skipped docs removed silently; only category documents keep text; others found by name only; no file read |
+| 15.5 | Invalid mode | 400 |
+| 15.6 | Back to default scope; sync | Text and skipped folders indexed again |

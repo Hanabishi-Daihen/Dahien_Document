@@ -30,26 +30,35 @@
     const cfg = DF.settings.get().indexing;
     const path = U.safeRelPath(item.path);
     const existing = byPath.get(path);
+    const level = DF.scope.decide({ name: item.name, path, size: item.size }, ctx.scope);
+    if (level === 'skip') {                       // outside the index scope: not indexed (and dropped if it was)
+      job.stats.skipped++;
+      if (existing) { await purgeDoc(existing); byPath.delete(path); ctx.purged++; }
+      return;
+    }
     ctx.seen.add(path);
-    if (existing && existing.status === 'active' && existing.size === item.size && existing.modified_at === item.modified_at && existing.extraction_method !== 'error') {
+    const sameLevel = existing && levelOf(existing) === level;
+    if (existing && existing.status === 'active' && sameLevel && existing.size === item.size && existing.modified_at === item.modified_at && existing.extraction_method !== 'error') {
       job.stats.unchanged++; return;
     }
     const file = await item.getFile();
-    // Files we cannot extract (DWG, images, …) are fingerprinted by size+mtime unless hashing them is enabled:
-    // reading 100k+ CAD files over SMB just to hash them is the slowest part of a large first sync.
-    const extractable = DF.extractors.EXTRACTABLE.has(U.extOf(item.name));
-    const needBuf = (extractable || cfg.hashNonExtractable) && file.size <= Math.max(cfg.maxExtractBytes, cfg.maxHashBytes);
+    // Only files in the "content" scope are opened. Others (DWG, images, files outside the important categories, …)
+    // are fingerprinted by size+mtime unless hashing is enabled: reading 100k+ files over SMB is the slowest part of a sync.
+    const read = level === 'content';
+    if (!read) job.stats.meta++;
+    const needBuf = (read || cfg.hashNonExtractable) && file.size <= Math.max(cfg.maxExtractBytes, cfg.maxHashBytes);
     const buf = needBuf ? await file.arrayBuffer() : null;
     const hash = buf && file.size <= cfg.maxHashBytes ? 'sha256:' + await U.sha256(buf) : `fp:${file.size}:${item.modified_at}`;
-    job.stats.bytes += file.size;
+    if (buf) job.stats.bytes += file.size;
 
-    if (existing && existing.status === 'active' && existing.content_hash === hash) {
+    if (existing && existing.status === 'active' && sameLevel && existing.content_hash === hash) {
       existing.modified_at = item.modified_at; existing.size = item.size; existing.indexed_at = U.nowUtc();
       await DF.db.put('documents', existing); DF.search.upsertDoc(existing);
       job.stats.unchanged++; return;
     }
 
-    const extracted = await DF.extractors.extract(file, item.name, { buffer: buf && file.size <= cfg.maxExtractBytes ? buf : null });
+    const extracted = read ? await DF.extractors.extract(file, item.name, { buffer: buf && file.size <= cfg.maxExtractBytes ? buf : null })
+      : { text: '', pages: null, meta: {}, method: 'metadata-only' };
     if (extracted.method === 'error') { job.stats.errors++; job.errors.length < 50 && job.errors.push(`${path}: ${extracted.error}`); }
     const meta = DF.metadata.enrich(Object.assign({}, item, { path }), extracted);
     const now = U.nowUtc();
@@ -58,7 +67,7 @@
     const doc = Object.assign(existing || { id: U.uuid(), doc_num: DF.search.allocateDocNum(), first_seen_at: now, tags: [], version_count: 0 }, meta, {
       source_id: source.id, source_path: source.id + '::' + path, path, size: item.size,
       external_id: item.external_id || null, web_url: item.web_url || null,
-      content_hash: hash, indexed_at: now, status: 'active', deleted_at: null
+      content_hash: hash, indexed_at: now, status: 'active', deleted_at: null, index_level: level
     });
     doc.version_count = (doc.version_count || 0) + 1;
     await storeContent(doc, extracted);
@@ -77,6 +86,19 @@
       job.stats.updated++;
       notes.push({ type: 'document_updated', title: 'Document updated: ' + doc.name, message: doc.path, document_id: doc.id, source_id: source.id });
     }
+  }
+
+  /** Index level a stored document was built with (older records: derived from the extraction method). */
+  const levelOf = (d) => d.index_level || (d.extraction_method === 'metadata-only' ? 'meta' : 'content');
+
+  /** Remove one document from the index entirely (no Recycle Bin, no notification). */
+  async function purgeDoc(d) {
+    await DF.search.dropContent(d.doc_num);
+    await DF.db.delete('document_content', d.id);
+    await DF.db.deleteByIndex('document_chunks', 'document_id', d.id);
+    await DF.db.deleteByIndex('document_versions', 'document_id', d.id);
+    await DF.db.delete('documents', d.id);
+    DF.search.removeDoc(d);
   }
 
   async function markDeleted(doc, source, ctx) {
@@ -149,7 +171,7 @@
   async function runJob(source, triggeredBy) {
     const connector = DF.connectors.get(source.type);
     const controller = new AbortController();
-    const job = { id: U.uuid(), source_id: source.id, source_name: source.name, status: 'running', started_at: U.nowUtc(), finished_at: null, triggered_by: triggeredBy, mode: connector ? connector.mode(source) : 'full', stats: { scanned: 0, new: 0, updated: 0, unchanged: 0, deleted: 0, errors: 0, bytes: 0 }, errors: [], current: '' };
+    const job = { id: U.uuid(), source_id: source.id, source_name: source.name, status: 'running', started_at: U.nowUtc(), finished_at: null, triggered_by: triggeredBy, mode: connector ? connector.mode(source) : 'full', stats: { scanned: 0, new: 0, updated: 0, unchanged: 0, deleted: 0, errors: 0, bytes: 0, meta: 0, skipped: 0 }, errors: [], current: '' };
     running = { job, controller };
     await saveJob(job);
     const initial = !source.last_sync_at;
@@ -159,7 +181,7 @@
       const existing = await DF.db.getByIndex('documents', 'source_id', source.id);
       const byPath = new Map(existing.map(d => [d.path, d]));
       const byExt = new Map(existing.filter(d => d.external_id).map(d => [d.external_id, d]));
-      const ctx = { byPath, job, notes, initial, seen: new Set(), signal: controller.signal, state: null, onWarning: (w) => { job.stats.errors++; job.errors.length < 50 && job.errors.push(w); } };
+      const ctx = { byPath, job, notes, initial, seen: new Set(), purged: 0, scope: DF.scope.of(source), signal: controller.signal, state: null, onWarning: (w) => { job.stats.errors++; job.errors.length < 50 && job.errors.push(w); } };
       let lastSave = 0;
       for await (const item of connector.list(source, ctx)) {
         if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
@@ -169,7 +191,14 @@
         catch (e) { job.stats.errors++; if (job.errors.length < 50) job.errors.push(`${item.path}: ${e.message}`); }
         if (Date.now() - lastSave > 700) { lastSave = Date.now(); await saveJob(job); await U.yieldUI(); }
       }
-      if (job.mode === 'full') for (const d of existing) if (!ctx.seen.has(d.path)) await markDeleted(d, source, ctx);
+      if (job.mode === 'full') {
+        for (const d of existing) {
+          if (ctx.seen.has(d.path) || !byPath.has(d.path)) continue;
+          // in a folder/type now excluded by the scope -> drop silently; really missing -> Recycle Bin
+          if (DF.scope.decide(d, ctx.scope) === 'skip') { await purgeDoc(d); ctx.purged++; } else await markDeleted(d, source, ctx);
+        }
+      }
+      if (ctx.purged) job.stats.removed_by_scope = ctx.purged;
       await DF.search.flush();
       await recomputeFamilies(notes, initial);
       if (connector.commit) await connector.commit(source, ctx.state);
@@ -223,14 +252,7 @@
     /** Remove every indexed document of a source (when the source is deleted). */
     async purgeSource(sourceId) {
       const docs = await DF.db.getByIndex('documents', 'source_id', sourceId);
-      for (const d of docs) {
-        await DF.search.dropContent(d.doc_num);
-        await DF.db.delete('document_content', d.id);
-        await DF.db.deleteByIndex('document_chunks', 'document_id', d.id);
-        await DF.db.deleteByIndex('document_versions', 'document_id', d.id);
-        await DF.db.delete('documents', d.id);
-        DF.search.removeDoc(d);
-      }
+      for (const d of docs) await purgeDoc(d);
       await DF.search.flush();
       return docs.length;
     }

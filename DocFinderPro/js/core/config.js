@@ -29,7 +29,13 @@
       autoRescanMinutes: 180,              // 0 = disabled; runs only while the page is open (large SMB shares: keep >= 120)
       hashNonExtractable: false,           // true = also read DWG/images/… fully to SHA-256 them (slow on big shares)
       excludePatterns: ['~$*', '*.tmp', '*.temp', 'Thumbs.db', 'desktop.ini', '.DS_Store', '*.lnk', '*.bak'],
-      excludeFolders: ['$RECYCLE.BIN', 'System Volume Information', 'node_modules', '.git']
+      excludeFolders: ['$RECYCLE.BIN', 'System Volume Information', 'node_modules', '.git'],
+      // Default index scope for sources without their own (Source Management → Scope):
+      //   content: 'all' = read every readable file · 'important' = read only files whose name/folder matches a
+      //   document category (others: name/metadata only) · 'none' = never open files (names/metadata only)
+      //   contentTypes: file types (DF.FILE_TYPES keys) whose text may be read; skipFolders: folder names or
+      //   relative paths (wildcards *) not indexed at all; skipExtensions: extensions not indexed at all
+      scope: { content: 'all', contentTypes: ['pdf', 'excel', 'word', 'powerpoint', 'cad', 'text'], skipFolders: [], skipExtensions: [] }
     },
 
     // ---------- Metadata extraction rules (regex as strings, case-insensitive) ----------

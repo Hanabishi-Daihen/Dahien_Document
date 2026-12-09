@@ -104,3 +104,15 @@ On reader PCs `POST /admin/sources/{id}/sync` returns 409.
 
 ### NAS folder layout
 `manifest.json` (written last) · `lock.json` (lease + heartbeat) · `config.json` (users, sources, policies, departments, settings, roles — each with a generation counter) · `data/docs/*.json` (2000 docs per file) · `data/content/*.json` (100 per file, lazy) · `data/postings/*.json` (1024 hash buckets) · `data/notifications.json` · `audit/<client>.json`
+
+## Index scope & analysis
+
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| PUT | /api/v1/admin/sources/{id}/scope | sources.manage | `{ scope:{ content:'all'\|'important'\|'none', contentTypes[], skipFolders[], skipExtensions[] } }` or `{ inherit:true }` |
+| POST | /api/v1/admin/sources/{id}/analyze | sources.manage | Listing-only pass → `{ files, bytes, types[], exts[], folders[], categories[], plan:{content,meta,skip} }` (stored as `source.analysis`) |
+| POST | /api/v1/admin/sources/{id}/scope/estimate | sources.manage | `{ scope }` → plan from the last analysis in this session (null if none) |
+| POST | /api/v1/admin/scope/analyze/cancel | sources.manage | Stop a running analysis |
+| GET | /api/v1/admin/scope/analyze/status | sources.view | Progress of a running analysis |
+
+`GET /admin/sources` adds `scope_effective`, `scope_inherited`. Documents carry `index_level` (`content` / `meta`). Indexing job stats add `meta`, `skipped`, `removed_by_scope`.

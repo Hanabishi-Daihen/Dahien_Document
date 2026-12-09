@@ -39,6 +39,7 @@
       if (excluded(name, h.kind === 'directory')) continue;
       const path = prefix ? prefix + '/' + name : name;
       if (h.kind === 'directory') {
+        if (ctx.scope && DF.scope.skipDir(path, ctx.scope)) continue;   // excluded by the source's index scope: not even listed
         try { yield* walk(h, path, depth + 1, ctx); }
         catch (e) { ctx.onWarning && ctx.onWarning(`Cannot read folder ${path}: ${e.message}`); }
       } else {
