@@ -23,7 +23,7 @@
     return out.sort((a, b) => a.created_at.localeCompare(b.created_at));
   });
   route('GET', '/admin/connectors', { perm: 'sources.view' }, async () => DF.connectors.all().map(c => ({ type: c.type, label: c.label, icon: c.icon, description: c.description, requires: c.requires })));
-  route('POST', '/admin/sources', { perm: '*', schema: sourceSchema }, async ({ input }) => {
+  route('POST', '/admin/sources', { perm: 'sources.manage', schema: sourceSchema }, async ({ input }) => {
     const s = Object.assign({ id: U.uuid(), created_at: U.nowUtc(), last_sync_at: null, last_status: null, document_count: 0, allowed_roles: [], allowed_users: [] }, input);
     if (['sharepoint', 'onedrive'].includes(s.type)) {
       s.graph = { kind: s.type, site_url: (input.graph && input.graph.site_url) || '', library: (input.graph && input.graph.library) || 'Documents' };
@@ -33,7 +33,7 @@
     await DF.audit.log('source.create', { id: s.id, name: s.name, type: s.type });
     DF.events.emit('sources:changed'); return s;
   });
-  route('PUT', '/admin/sources/{id}', { perm: '*', schema: { id: { type: 'uuid', required: true }, name: { type: 'string', max: 100 }, location: { type: 'string', max: 500 }, description: { type: 'string', max: 500 }, enabled: { type: 'bool' }, allowed_roles: { type: 'array' }, allowed_users: { type: 'array' } } }, async ({ input }) => {
+  route('PUT', '/admin/sources/{id}', { perm: 'sources.manage', schema: { id: { type: 'uuid', required: true }, name: { type: 'string', max: 100 }, location: { type: 'string', max: 500 }, description: { type: 'string', max: 500 }, enabled: { type: 'bool' }, allowed_roles: { type: 'array' }, allowed_users: { type: 'array' } } }, async ({ input }) => {
     const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
     const before = JSON.stringify([s.allowed_roles, s.allowed_users]);
     for (const k of ['name', 'location', 'description', 'enabled', 'allowed_roles', 'allowed_users']) if (input[k] !== undefined) s[k] = input[k];
@@ -44,7 +44,7 @@
     await DF.audit.log('source.update', { id: s.id, name: s.name });
     DF.events.emit('sources:changed'); return s;
   });
-  route('DELETE', '/admin/sources/{id}', { perm: '*', schema: { id: { type: 'uuid', required: true } } }, async ({ input }) => {
+  route('DELETE', '/admin/sources/{id}', { perm: 'sources.manage', schema: { id: { type: 'uuid', required: true } } }, async ({ input }) => {
     const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
     const n = await DF.indexer.purgeSource(s.id);
     await DF.db.delete('source_handles', s.id); await DF.db.delete('document_sources', s.id);
@@ -78,7 +78,7 @@
     return { current: DF.indexer.status(), jobs: jobs.slice(0, 100), stats: DF.search.stats() };
   });
   route('POST', '/admin/indexing/cancel', { perm: 'indexing.run' }, async () => { DF.indexer.cancel(); await DF.audit.log('indexing.cancel', {}); return true; });
-  route('POST', '/admin/indexing/rebuild', { perm: '*' }, async () => {
+  route('POST', '/admin/indexing/rebuild', { perm: 'indexing.rebuild' }, async () => {
     await DF.search.clearAll();
     const docs = await DF.db.getAll('documents'); let n = 0;
     for (const d of docs) {
@@ -95,38 +95,73 @@
   });
 
   // ---------- users ----------
-  route('GET', '/admin/users', { perm: '*' }, async () => (await DF.db.getAll('users')).map(u => Object.assign(DF.auth.publicUser(u), { locked: !!(u.locked_until && u.locked_until > U.nowUtc()) })));
-  route('POST', '/admin/users', { perm: '*', schema: { username: { type: 'string', required: true, max: 40 }, password: { type: 'string', required: true, max: 200 }, display_name: { type: 'string', max: 100 }, role: { type: 'string', required: true, enum: Object.keys(DF.ROLES) }, department: { type: 'string', max: 100, default: '' } } }, async ({ input }) => {
+  /** A user manager without full access may only act on users whose role is within their own rights. */
+  async function guardTarget(id, user) {
+    if (DF.authz.can('*', user)) return;
+    const t = await DF.db.get('users', id); if (!t) throw err(404, 'User not found');
+    if (t.id === user.id) throw err(403, 'Ask an administrator to change your own account');
+    if (!DF.roles.within(t.role, user)) throw err(403, 'You cannot manage a user whose role has more rights than your own');
+  }
+
+  // ---------- roles & permissions (RBAC) ----------
+  const roleSchema = { label: { type: 'string', required: true, max: 60 }, description: { type: 'string', max: 200, default: '' }, permissions: { type: 'array', required: true } };
+  route('GET', '/admin/roles', { perm: 'users.manage' }, async () => {
+    const users = await DF.db.getAll('users');
+    return { roles: DF.roles.list().map(r => Object.assign(r, { users: users.filter(u => u.role === r.key).length })), permissions: DF.PERMISSIONS };
+  });
+  route('POST', '/admin/roles', { perm: '*', schema: roleSchema }, async ({ input }) => {
+    const r = await DF.roles.create(input); await DF.audit.log('role.create', { role: r.key, permissions: r.permissions }); return r;
+  });
+  route('PUT', '/admin/roles/{key}', { perm: '*', schema: Object.assign({ key: { type: 'string', required: true, max: 40 } }, roleSchema) }, async ({ input }) => {
+    const before = (DF.ROLES[input.key] || {}).permissions || [];
+    const r = await DF.roles.update(input.key, input);
+    await DF.audit.log('role.update', { role: input.key, added: r.permissions.filter(p => !before.includes(p)), removed: before.filter(p => !r.permissions.includes(p)) });
+    return r;
+  });
+  route('POST', '/admin/roles/{key}/reset', { perm: '*', schema: { key: { type: 'string', required: true, max: 40 } } }, async ({ input }) => {
+    const r = await DF.roles.reset(input.key); await DF.audit.log('role.reset', { role: input.key }); return r;
+  });
+  route('DELETE', '/admin/roles/{key}', { perm: '*', schema: { key: { type: 'string', required: true, max: 40 } } }, async ({ input }) => {
+    await DF.roles.remove(input.key); await DF.audit.log('role.delete', { role: input.key }); return true;
+  });
+
+  route('GET', '/admin/users', { perm: 'users.manage' }, async () => (await DF.db.getAll('users')).map(u => Object.assign(DF.auth.publicUser(u), { locked: !!(u.locked_until && u.locked_until > U.nowUtc()) })));
+  route('POST', '/admin/users', { perm: 'users.manage', schema: { username: { type: 'string', required: true, max: 40 }, password: { type: 'string', required: true, max: 200 }, display_name: { type: 'string', max: 100 }, role: { type: 'string', required: true, max: 40 }, department: { type: 'string', max: 100, default: '' } } }, async ({ input, user }) => {
+    if (!DF.ROLES[input.role]) throw err(400, 'Unknown role');
+    if (!DF.roles.within(input.role, user)) throw err(403, 'You cannot assign a role with more rights than your own');
     const u = await DF.auth.createUser(input); await DF.audit.log('user.create', { username: u.username, role: u.role }); return u;
   });
-  route('PUT', '/admin/users/{id}', { perm: '*', schema: { id: { type: 'uuid', required: true }, role: { type: 'string', enum: Object.keys(DF.ROLES) }, active: { type: 'bool' }, display_name: { type: 'string', max: 100 }, department: { type: 'string', max: 100 } } }, async ({ input }) => {
+  route('PUT', '/admin/users/{id}', { perm: 'users.manage', schema: { id: { type: 'uuid', required: true }, role: { type: 'string', max: 40 }, active: { type: 'bool' }, display_name: { type: 'string', max: 100 }, department: { type: 'string', max: 100 } } }, async ({ input, user }) => {
+    await guardTarget(input.id, user);
+    if (input.role !== undefined && !DF.roles.within(input.role, user)) throw err(403, 'You cannot assign a role with more rights than your own');
     const u = await DF.auth.updateUser(input.id, input);
     await DF.audit.log('user.update', { username: u.username, role: u.role, active: u.active });
     if (input.role) await DF.notify.create({ type: 'permission_changed', title: `Role of ${u.username} changed to ${DF.ROLES[u.role].label}`, user_id: u.id });
     return u;
   });
-  route('POST', '/admin/users/{id}/reset-password', { perm: '*', schema: { id: { type: 'uuid', required: true }, password: { type: 'string', required: true, max: 200 } } }, async ({ input }) => {
+  route('POST', '/admin/users/{id}/reset-password', { perm: 'users.manage', schema: { id: { type: 'uuid', required: true }, password: { type: 'string', required: true, max: 200 } } }, async ({ input, user }) => {
+    await guardTarget(input.id, user);
     await DF.auth.adminResetPassword(input.id, input.password); await DF.audit.log('user.reset_password', { id: input.id }); return true;
   });
 
   // ---------- access policies (document-level, inherited by folder prefix) ----------
-  route('GET', '/admin/policies', { perm: '*' }, async () => DF.db.getAll('access_policies'));
-  route('POST', '/admin/policies', { perm: '*', schema: { source_id: { type: 'string', max: 36 }, path_prefix: { type: 'string', required: true, max: 500 }, effect: { type: 'string', required: true, enum: ['deny', 'allow_only'] }, roles: { type: 'array', default: [] }, users: { type: 'array', default: [] }, note: { type: 'string', max: 200, default: '' } } }, async ({ input }) => {
+  route('GET', '/admin/policies', { perm: 'policies.manage' }, async () => DF.db.getAll('access_policies'));
+  route('POST', '/admin/policies', { perm: 'policies.manage', schema: { source_id: { type: 'string', max: 36 }, path_prefix: { type: 'string', required: true, max: 500 }, effect: { type: 'string', required: true, enum: ['deny', 'allow_only'] }, roles: { type: 'array', default: [] }, users: { type: 'array', default: [] }, note: { type: 'string', max: 200, default: '' } } }, async ({ input }) => {
     const p = Object.assign({ id: U.uuid(), created_at: U.nowUtc() }, input, { path_prefix: U.safeRelPath(input.path_prefix) });
     await DF.db.put('access_policies', p); DF.events.emit('policies:changed');
     await DF.audit.log('policy.create', p);
     await DF.notify.create({ type: 'permission_changed', title: `Access policy added: ${p.effect} ${p.path_prefix}`, message: `Roles: ${p.roles.join(', ')}` });
     return p;
   });
-  route('DELETE', '/admin/policies/{id}', { perm: '*', schema: { id: { type: 'uuid', required: true } } }, async ({ input }) => {
+  route('DELETE', '/admin/policies/{id}', { perm: 'policies.manage', schema: { id: { type: 'uuid', required: true } } }, async ({ input }) => {
     await DF.db.delete('access_policies', input.id); DF.events.emit('policies:changed');
     await DF.audit.log('policy.delete', { id: input.id }); return true;
   });
 
   // ---------- settings ----------
   const SECTIONS = ['indexing', 'metadata', 'classification', 'search', 'security', 'graph', 'ai', 'branding', 'external'];
-  route('GET', '/admin/settings', { perm: '*' }, async () => DF.settings.get());
-  route('PUT', '/admin/settings/{section}', { perm: '*', schema: { section: { type: 'string', required: true, enum: SECTIONS }, value: { type: 'object', required: true } } }, async ({ input }) => {
+  route('GET', '/admin/settings', { perm: 'settings.manage' }, async () => DF.settings.get());
+  route('PUT', '/admin/settings/{section}', { perm: 'settings.manage', schema: { section: { type: 'string', required: true, enum: SECTIONS }, value: { type: 'object', required: true } } }, async ({ input }) => {
     const def = DF.DEFAULT_CONFIG[input.section];
     for (const k of Object.keys(input.value)) if (!(k in def)) throw err(400, `Unknown setting ${input.section}.${k}`);
     if (input.section === 'metadata') for (const k of ['projectPattern', 'documentNumberPattern']) { try { new RegExp(input.value[k] || ''); } catch (e) { throw err(400, `${k} is not a valid regular expression`); } }
@@ -150,7 +185,7 @@
     await DF.audit.log('settings.update', { section: input.section });
     return DF.settings.get()[input.section];
   });
-  route('DELETE', '/admin/settings/{section}', { perm: '*', schema: { section: { type: 'string', required: true, enum: SECTIONS } } }, async ({ input }) => {
+  route('DELETE', '/admin/settings/{section}', { perm: 'settings.manage', schema: { section: { type: 'string', required: true, enum: SECTIONS } } }, async ({ input }) => {
     await DF.settings.reset(input.section); await DF.audit.log('settings.reset', { section: input.section }); return DF.settings.get()[input.section];
   });
 
@@ -183,11 +218,11 @@
       errors: DF.log.recent().filter(l => l.level !== 'info').slice(0, 30)
     };
   });
-  route('POST', '/admin/storage/persist', { perm: '*' }, async () => (navigator.storage && navigator.storage.persist ? navigator.storage.persist() : false));
+  route('POST', '/admin/storage/persist', { perm: 'settings.manage' }, async () => (navigator.storage && navigator.storage.persist ? navigator.storage.persist() : false));
 
   // ---------- backup & recovery ----------
   const BACKUP_STORES = ['users', 'departments', 'document_sources', 'documents', 'document_versions', 'document_content', 'document_chunks', 'search_history', 'saved_searches', 'favorites', 'notifications', 'indexing_jobs', 'audit_logs', 'access_policies', 'conversations', 'messages', 'settings'];
-  route('GET', '/admin/backup', { perm: '*' }, async () => {
+  route('GET', '/admin/backup', { perm: 'backup.manage' }, async () => {
     const data = {};
     for (const s of BACKUP_STORES) data[s] = await DF.db.getAll(s);
     await DF.audit.log('backup.export', { documents: data.documents.length });
@@ -199,7 +234,7 @@
     if (!b.data.users || !b.data.users.some(u => u.role === 'admin')) throw err(400, 'Backup has no administrator account');
     for (const s of BACKUP_STORES) { await DF.db.clear(s); if (Array.isArray(b.data[s]) && b.data[s].length) await DF.db.putMany(s, b.data[s]); }
     await DF.db.clear('source_handles');
-    await DF.settings.load(); await DF.search.init();
+    await DF.settings.load(); await DF.roles.load(); await DF.search.init();
     const r = await DF.api.post('/admin/indexing/rebuild');
     await DF.audit.log('backup.restore', { created_at: b.created_at });
     return { restored: true, documents: r.ok ? r.data.documents : 0 };

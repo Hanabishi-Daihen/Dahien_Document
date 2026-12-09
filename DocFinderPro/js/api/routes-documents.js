@@ -27,7 +27,7 @@
   route('POST', '/auth/login', { public: true, schema: { username: { type: 'string', required: true, max: 40 }, password: { type: 'string', required: true, max: 200 } } },
     async ({ input }) => DF.auth.login(input.username, input.password));
   route('POST', '/auth/logout', {}, async () => { await DF.auth.logout(); return true; });
-  route('GET', '/auth/me', {}, async ({ user }) => Object.assign(DF.auth.publicUser(user), { permissions: DF.ROLES[user.role].permissions, role_label: DF.ROLES[user.role].label }));
+  route('GET', '/auth/me', {}, async ({ user }) => Object.assign(DF.auth.publicUser(user), { permissions: (DF.ROLES[user.role] || { permissions: [] }).permissions, role_label: (DF.ROLES[user.role] || { label: user.role }).label }));
   route('POST', '/auth/password', { schema: { old_password: { type: 'string', required: true }, new_password: { type: 'string', required: true } } }, async ({ input }) => {
     await DF.auth.changePassword(input.old_password, input.new_password); await DF.audit.log('auth.password_changed', {}); return true;
   });

@@ -13,8 +13,8 @@
     { route: 'notifications', icon: 'bi-bell-fill', label: 'Notifications', badge: true },
     { route: 'activity', icon: 'bi-clock-history', label: 'Recent Activity' },
     { route: 'recycle', icon: 'bi-trash3-fill', label: 'Recycle Bin' },
-    { sep: true, label: 'Administration', perm: 'sources.view' },
-    { route: 'admin', icon: 'bi-gear-fill', label: 'Admin Panel', perm: '*' },
+    { sep: true, label: 'Administration', perm: ['*', 'sources.view', 'health.view'].concat(DF.ADMIN_PERMISSIONS) },
+    { route: 'admin', icon: 'bi-gear-fill', label: 'Admin Panel', perm: ['*'].concat(DF.ADMIN_PERMISSIONS) },
     { route: 'sources', icon: 'bi-hdd-stack-fill', label: 'Source Management', perm: 'sources.view' },
     { route: 'indexing', icon: 'bi-arrow-repeat', label: 'Indexing Monitor', perm: 'sources.view' },
     { route: 'health', icon: 'bi-heart-pulse-fill', label: 'System Health', perm: 'health.view' },
@@ -64,7 +64,7 @@
 
   // ---------------- Layout ----------------
   function layout(me) {
-    const nav = NAV.filter(n => !n.perm || DF.authz.can(n.perm)).map(n => n.sep
+    const nav = NAV.filter(n => !n.perm || DF.authz.canAny(n.perm)).map(n => n.sep
       ? `<div class="df-nav-sep"></div>${n.label ? `<div class="df-nav-label">${esc(n.label)}</div>` : ''}`
       : `<a href="#/${n.route}" data-route="${n.route}"><i class="bi ${n.icon}"></i><span class="flex-grow-1">${esc(n.label)}</span>${n.badge ? '<span class="badge rounded-pill text-bg-danger d-none" data-nav-badge></span>' : ''}</a>`).join('');
     root().innerHTML = `
@@ -176,7 +176,7 @@
     const r = parseHash();
     const page = DF.pages[r.page] || DF.pages.home;
     document.body.classList.remove('df-nav-open');
-    if (page.perm && !DF.authz.can(page.perm)) { el().innerHTML = UI.empty('bi-shield-lock', 'You do not have permission to view this page.'); return; }
+    if (page.perm && !DF.authz.canAny(page.perm)) { el().innerHTML = UI.empty('bi-shield-lock', 'You do not have permission to view this page.'); return; }
     for (const a of document.querySelectorAll('.df-nav a')) a.classList.toggle('active', a.dataset.route === r.page || (!DF.pages[r.page] && a.dataset.route === 'home'));
     runCleanups();
     // A modal left open (e.g. preview) must not cover the next page.

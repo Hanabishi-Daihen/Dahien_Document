@@ -67,3 +67,27 @@ Favorites & Watchlist · Saved Searches (และประวัติการ
 ## Company logo
 
 ตั้งค่าที่ Admin Panel → Settings → **Branding** (`logoUrl` = path ของรูปภายในโฟลเดอร์แอป เช่น `assets/img/daihen-logo.webp`)
+
+## Roles & Permissions (Admin Panel → Roles & Permissions)
+
+Administrator กำหนดสิทธิ์ของแต่ละ Role ได้เองผ่านตาราง (ติ๊ก/เอาออก แล้วกด **Save changes**) มีผลทันทีกับผู้ใช้ทุกคนใน Role นั้น
+
+- **New role / Duplicate (⧉):** สร้าง Role ใหม่ หรือคัดลอกจาก Role เดิม
+- **Rename (✎):** เปลี่ยนชื่อ Role
+- **Reset (↺):** คืนค่า Role มาตรฐานเป็นค่าเริ่มต้น
+- **Delete (🗑):** ลบ Role ที่สร้างเอง (ลบได้เมื่อไม่มีผู้ใช้อยู่ใน Role นั้น)
+
+| สิทธิ์ | ความหมาย |
+|---|---|
+| search / preview / download / ai.use | ค้นหา, ดูตัวอย่าง, ดาวน์โหลด, ใช้ AI |
+| sources.view / sources.manage | ดู / จัดการแหล่งข้อมูล |
+| indexing.run / indexing.rebuild | สั่ง Sync / Rebuild ดัชนี |
+| health.view / audit.view | ดู System Health / Audit Log |
+| users.manage | จัดการผู้ใช้ (กำหนดได้เฉพาะ Role ที่สิทธิ์ไม่เกินตัวเอง) |
+| policies.manage / settings.manage / backup.manage | จัดการ Access Policies / Settings / ส่งออก Backup |
+
+**ข้อจำกัดเพื่อความปลอดภัย:**
+- Role **Administrator** ถูกล็อกไว้ให้มีสิทธิ์ทั้งหมดเสมอ และไม่มี Role อื่นได้สิทธิ์ทั้งหมด (`*`)
+- เฉพาะ Administrator เท่านั้นที่แก้ไข Role และ Restore backup ได้
+- ผู้ที่มีสิทธิ์ `users.manage` ไม่สามารถเพิ่มสิทธิ์ให้ตัวเอง หรือแก้ไขบัญชีที่มีสิทธิ์สูงกว่าตัวเองได้
+- ทุกการเปลี่ยนแปลงถูกบันทึกใน Audit Log (`role.create`, `role.update`, `role.reset`, `role.delete`)

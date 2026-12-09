@@ -57,7 +57,7 @@
     async render(el) {
       const [sources, connectors] = await Promise.all([UI.call('GET', '/admin/sources'), UI.call('GET', '/admin/connectors')]);
       if (!sources) return;
-      const isAdmin = DF.authz.can('*'), canRun = DF.authz.can('indexing.run');
+      const isAdmin = DF.authz.can('sources.manage'), canRun = DF.authz.can('indexing.run');
       el.innerHTML = `
         <div class="d-flex align-items-center mb-3 flex-wrap gap-2"><h1 class="df-page-title">Source Management</h1>
           ${isAdmin ? '<button class="btn btn-primary ms-auto" data-add><i class="bi bi-plus-lg"></i> Add source</button>' : ''}</div>
@@ -85,7 +85,7 @@
           <tr><td class="text-nowrap"><i class="bi bi-globe"></i> External sources</td><td class="fs-7">Future connectors via approved APIs only (allowlist in Admin → Settings → External).</td><td class="fs-7">Approval by IT/security before indexing</td></tr>
         </tbody></table></div></div>`;
 
-      const users = isAdmin ? (await UI.call('GET', '/admin/users')) || [] : [];
+      const users = DF.authz.can('users.manage') ? (await UI.call('GET', '/admin/users')) || [] : [];
       const find = (id) => sources.find(s => s.id === id);
       el.querySelectorAll('[data-add],[data-add2]').forEach(b => b.onclick = () => addModal(connectors));
       el.querySelectorAll('[data-connect]').forEach(b => b.onclick = async () => { const r = await UI.call('POST', `/admin/sources/${b.dataset.connect}/connect`, {}); if (r) { UI.toast('Connected: ' + r.connected, 'success'); DF.shell.reload(); } });

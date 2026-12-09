@@ -75,3 +75,15 @@ Permission: `search`, `preview`, `download`, `ai.use`, `sources.view`, `indexing
 
 ### Query syntax
 `"exact phrase"`, `-exclude`, `project:` `type:` `ext:` `rev:` `dept:` `owner:` `docno:` `source:`
+
+## Roles & permissions
+
+| Method | Path | Permission | Body / notes |
+|---|---|---|---|
+| GET | /api/v1/admin/roles | users.manage | → `{ roles:[{key,label,permissions,builtin,locked,modified,users}], permissions:[catalogue] }` |
+| POST | /api/v1/admin/roles | * | `{ label, description?, permissions[] }` → new role (key derived from label) |
+| PUT | /api/v1/admin/roles/{key} | * | `{ label, description?, permissions[] }`; `admin` is locked (400); `*` cannot be granted (400) |
+| POST | /api/v1/admin/roles/{key}/reset | * | Built-in roles only |
+| DELETE | /api/v1/admin/roles/{key} | * | Custom roles only; 409 if assigned to users |
+
+Admin endpoints now use granular permissions: `sources.manage`, `indexing.rebuild`, `users.manage`, `policies.manage`, `settings.manage`, `backup.manage` (restore stays `*`).

@@ -186,6 +186,8 @@
       const perms = (DF.ROLES[user.role] || {}).permissions || [];
       return perms.includes('*') || perms.includes(permission);
     },
+    /** True if the user holds at least one of the permissions. */
+    canAny(perms, user = currentUser) { return [].concat(perms).some(p => Authz.can(p, user)); },
     require(permission) {
       if (!currentUser) { const e = new Error('Authentication required'); e.status = 401; throw e; }
       if (!Authz.can(permission)) { const e = new Error('Permission denied: ' + permission); e.status = 403; throw e; }

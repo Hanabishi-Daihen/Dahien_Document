@@ -37,6 +37,7 @@
       configurePdfJs();
       await DF.db.open();
       await DF.settings.load();
+      await DF.roles.load();
       await DF.search.init();
       DF.ai.schedule();
       scheduleRescan();

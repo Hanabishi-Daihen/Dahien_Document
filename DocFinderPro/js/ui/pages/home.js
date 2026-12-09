@@ -9,7 +9,7 @@
     container.innerHTML = `
       <div class="df-card df-ai-panel h-100 d-flex flex-column">
         <div class="df-card-header"><i class="bi bi-cpu text-primary fs-5"></i><h6>AI Assistant – Ask DocFinder</h6><span class="badge text-bg-light border ms-auto">Beta</span></div>
-        ${!enabled || st.status === 'offline' ? `<div class="alert alert-light border m-3 mb-0 fs-7"><i class="bi bi-info-circle"></i> ${enabled ? 'AI runtime is offline.' : 'AI module is not enabled yet (Phase 3).'} Search, preview and notifications work normally.${DF.authz.can('*') ? ' <a href="#/admin?tab=ai">Configure Local AI</a>' : ''}</div>` : ''}
+        ${!enabled || st.status === 'offline' ? `<div class="alert alert-light border m-3 mb-0 fs-7"><i class="bi bi-info-circle"></i> ${enabled ? 'AI runtime is offline.' : 'AI module is not enabled yet (Phase 3).'} Search, preview and notifications work normally.${DF.authz.can('settings.manage') ? ' <a href="#/admin?tab=ai">Configure Local AI</a>' : ''}</div>` : ''}
         <div class="df-chat flex-grow-1" data-chat>${compact ? '' : ''}<div class="text-muted-2 fs-7">ถามคำถามเกี่ยวกับเอกสารของคุณ เช่น “แสดงเอกสารล่าสุดของ Project PP0984B และสรุปการเปลี่ยนแปลง” — คำตอบอ้างอิงเฉพาะเอกสารที่คุณมีสิทธิ์เข้าถึง</div></div>
         <form class="p-3 border-top d-flex gap-2" data-ask><input class="form-control" name="m" placeholder="ถามเพิ่มเติมได้เลย… / Ask about your documents" maxlength="2000" ${enabled ? '' : 'disabled'}><button class="btn btn-primary" ${enabled ? '' : 'disabled'} aria-label="Send"><i class="bi bi-send-fill"></i></button></form>
       </div>`;
@@ -41,7 +41,7 @@
       el.innerHTML = `
         <section class="df-hero mb-3"><div class="row align-items-center g-3">
           <div class="col-lg-5"><h1>Find the right document,<br>faster than ever</h1><p class="mb-0 opacity-75">Search across all company data sources — file name, content, project and revision.</p></div>
-          <div class="col-lg-7"><div class="d-flex gap-2 flex-wrap justify-content-lg-end">${tiles || `<div class="df-source-tile"><i class="bi bi-plus-circle text-primary"></i><div class="fw-semibold mt-1">No sources yet</div><div class="fs-7">${DF.authz.can('*') ? '<a href="#/sources">Add a source</a>' : 'Ask your administrator'}</div></div>`}
+          <div class="col-lg-7"><div class="d-flex gap-2 flex-wrap justify-content-lg-end">${tiles || `<div class="df-source-tile"><i class="bi bi-plus-circle text-primary"></i><div class="fw-semibold mt-1">No sources yet</div><div class="fs-7">${DF.authz.can('sources.manage') ? '<a href="#/sources">Add a source</a>' : 'Ask your administrator'}</div></div>`}
             ${data.sources.length ? `<div class="df-source-tile"><i class="bi bi-check2-square ${allOnline ? 'text-success' : 'text-warning'}"></i><div class="fw-semibold mt-1">All Sources</div><div class="fs-7">${UI.statusDot(allOnline ? 'online' : 'needs_permission')} ${allOnline ? 'Ready' : 'Check sources'}</div></div>` : ''}</div></div>
         </div></section>
         <div class="row g-3 mb-3">

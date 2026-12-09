@@ -59,3 +59,16 @@ node tests/e2e.test.js
 | 12.4 | "Power supply notes.pdf", "CD-PP1009D-01.dwg" | Unclassified (no guessing; "po" ≠ "power") |
 | 12.5 | Filters → Document Category → Enclosure | Only enclosure documents; counts shown; URL has `cat=enclosure` |
 | 12.6 | Query `cat:enclosure` | Same results as the filter |
+
+## 13. Editable roles & permissions (automated, §13)
+
+| # | Case | Expected |
+|---|------|----------|
+| 13.1 | Open Roles & Permissions | Matrix shown, Administrator column locked |
+| 13.2 | Tick Viewer → Preview, Save | Viewer gains `preview` immediately |
+| 13.3 | Grant `*` to a role / edit Administrator | 400 |
+| 13.4 | Create "QA Auditor" (search, audit.view), sign in as its user | Audit Log works, Settings 403, Admin Panel shows only Audit Log tab |
+| 13.5 | Delete a role still assigned | 409 |
+| 13.6 | Reload page | Role changes persist |
+| 13.7 | "Team Lead" with users.manage creates an admin / resets admin password | 403 (no privilege escalation); creating a Viewer works |
+| 13.8 | Reset Viewer | Back to `search` only |

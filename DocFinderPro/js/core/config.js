@@ -156,12 +156,35 @@
     external: { allowlist: [] }
   };
 
-  DF.ROLES = {
-    admin: { label: 'Administrator', permissions: ['*'] },
-    manager: { label: 'Document Controller', permissions: ['search', 'preview', 'download', 'ai.use', 'sources.view', 'indexing.run', 'audit.view', 'health.view'] },
-    user: { label: 'User', permissions: ['search', 'preview', 'download', 'ai.use'] },
-    viewer: { label: 'Viewer (metadata only)', permissions: ['search'] }
+  /** Permission catalogue shown in Admin Panel → Roles & Permissions.
+   *  '*' (everything) belongs to the built-in Administrator role only. */
+  DF.PERMISSIONS = [
+    { key: 'search', group: 'Documents', label: 'Search', desc: 'Search and browse document metadata, favorites, saved searches' },
+    { key: 'preview', group: 'Documents', label: 'Preview', desc: 'Open document preview / extracted text' },
+    { key: 'download', group: 'Documents', label: 'Download', desc: 'Download / open the original file' },
+    { key: 'ai.use', group: 'Documents', label: 'Use AI Assistant', desc: 'Ask the local AI about documents the user may access' },
+    { key: 'sources.view', group: 'Sources & Indexing', label: 'View sources', desc: 'Source Management and Indexing Monitor pages' },
+    { key: 'sources.manage', group: 'Sources & Indexing', label: 'Manage sources', desc: 'Add, edit, connect and delete document sources' },
+    { key: 'indexing.run', group: 'Sources & Indexing', label: 'Run indexing', desc: 'Sync / rescan sources, cancel jobs' },
+    { key: 'indexing.rebuild', group: 'Sources & Indexing', label: 'Rebuild search index', desc: 'Rebuild the whole full-text index' },
+    { key: 'health.view', group: 'Monitoring', label: 'View system health', desc: 'System Health page' },
+    { key: 'audit.view', group: 'Monitoring', label: 'View audit log', desc: 'Audit Log of all users' },
+    { key: 'users.manage', group: 'Administration', label: 'Manage users', desc: 'Create users, change roles, reset passwords (only to roles with no more rights than their own)' },
+    { key: 'policies.manage', group: 'Administration', label: 'Manage access policies', desc: 'Folder / document access policies' },
+    { key: 'settings.manage', group: 'Administration', label: 'Manage settings', desc: 'System settings, Local AI, classification rules, branding, storage' },
+    { key: 'backup.manage', group: 'Administration', label: 'Export backup', desc: 'Download a full backup (contains document content and password hashes)' }
+  ];
+  DF.ADMIN_PERMISSIONS = ['users.manage', 'policies.manage', 'settings.manage', 'backup.manage', 'audit.view'];
+
+  /** Built-in roles (defaults). Admins can edit permissions and add roles at runtime;
+   *  changes are stored in IndexedDB (settings key "roles"), see js/security/roles.js. */
+  DF.DEFAULT_ROLES = {
+    admin: { label: 'Administrator', permissions: ['*'], builtin: true, locked: true },
+    manager: { label: 'Document Controller', permissions: ['search', 'preview', 'download', 'ai.use', 'sources.view', 'indexing.run', 'audit.view', 'health.view'], builtin: true },
+    user: { label: 'User', permissions: ['search', 'preview', 'download', 'ai.use'], builtin: true },
+    viewer: { label: 'Viewer (metadata only)', permissions: ['search'], builtin: true }
   };
+  DF.ROLES = JSON.parse(JSON.stringify(DF.DEFAULT_ROLES));
 
   DF.FILE_TYPES = {
     pdf: { label: 'PDF', icon: 'bi-file-earmark-pdf-fill', color: '#e03131', exts: ['pdf'] },

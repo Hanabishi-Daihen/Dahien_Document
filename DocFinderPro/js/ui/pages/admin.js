@@ -44,23 +44,88 @@
   }
 
   const tabs = {
+    async roles(pane) {
+      const data = await UI.call('GET', '/admin/roles'); if (!data) return;
+      const roles = data.roles, perms = data.permissions;
+      const state = {}; roles.forEach(r => { state[r.key] = new Set(r.permissions); });
+      const dirty = new Set();
+      const groups = [...new Set(perms.map(p => p.group))];
+      pane.innerHTML = `
+        <div class="df-card"><div class="df-card-header flex-wrap gap-2"><div><h6 class="mb-0">Roles & Permissions</h6><div class="fs-8 text-muted-2">Tick what each role may do. Changes apply immediately to every user with that role after Save. The Administrator role always has full access.</div></div>
+          <div class="ms-auto d-flex gap-2"><button class="btn btn-sm btn-outline-primary" data-newrole><i class="bi bi-plus-lg"></i> New role</button><button class="btn btn-sm btn-primary" data-saveall disabled><i class="bi bi-check2"></i> Save changes</button></div></div>
+        <div class="table-responsive"><table class="table table-sm align-middle mb-0 df-rbac">
+          <thead><tr><th style="min-width:260px">Permission</th>${roles.map(r => `<th class="text-center" style="min-width:130px">
+            <div class="fw-semibold">${esc(r.label)}</div>
+            <div class="fs-8 text-muted-2">${r.users} user${r.users === 1 ? '' : 's'}${r.builtin ? '' : ' · custom'}${r.modified ? ' · modified' : ''}</div>
+            ${r.locked ? '<div class="fs-8"><i class="bi bi-lock-fill"></i> locked</div>' : `<div class="btn-group btn-group-sm mt-1">
+              <button class="btn btn-link p-0 px-1" title="Rename" data-rename="${esc(r.key)}"><i class="bi bi-pencil"></i></button>
+              <button class="btn btn-link p-0 px-1" title="Duplicate as new role" data-dup="${esc(r.key)}"><i class="bi bi-copy"></i></button>
+              ${r.builtin ? (r.modified ? `<button class="btn btn-link p-0 px-1" title="Reset to default" data-resetrole="${esc(r.key)}"><i class="bi bi-arrow-counterclockwise"></i></button>` : '') : `<button class="btn btn-link p-0 px-1 text-danger" title="Delete role" data-delrole="${esc(r.key)}"><i class="bi bi-trash"></i></button>`}
+            </div>`}</th>`).join('')}</tr></thead>
+          <tbody>${groups.map(g => `<tr class="table-light"><td colspan="${roles.length + 1}" class="fs-8 fw-semibold text-uppercase text-muted-2">${esc(g)}</td></tr>` + perms.filter(p => p.group === g).map(p => `<tr>
+              <td><div class="fw-semibold fs-7">${esc(p.label)} <code class="fs-8">${esc(p.key)}</code></div><div class="fs-8 text-muted-2">${esc(p.desc)}</div></td>
+              ${roles.map(r => `<td class="text-center"><input class="form-check-input" type="checkbox" data-r="${esc(r.key)}" data-p="${esc(p.key)}" aria-label="${esc(r.label + ': ' + p.label)}" ${r.locked || state[r.key].has(p.key) ? 'checked' : ''} ${r.locked ? 'disabled' : ''}></td>`).join('')}</tr>`).join('')).join('')}
+          </tbody></table></div></div>
+        <div class="alert alert-light border fs-7 mt-3 mb-0"><i class="bi bi-info-circle"></i> Notes:
+          <ul class="mb-0">
+            <li>Document-level access (which sources/folders a role can see) is set in <a href="#/sources">Source Management → Access</a> and <a href="#/admin?tab=policies">Access Policies</a>. Permissions here decide what a role can <i>do</i>.</li>
+            <li>A role without <b>Search</b> can only see Home, Notifications and pages allowed below.</li>
+            <li>Users with <b>Manage users</b> (but not full access) can only assign roles whose rights do not exceed their own.</li>
+          </ul></div>`;
+      const saveBtn = pane.querySelector('[data-saveall]');
+      pane.querySelectorAll('input[data-r]').forEach(i => i.onchange = () => {
+        const set = state[i.dataset.r]; i.checked ? set.add(i.dataset.p) : set.delete(i.dataset.p);
+        dirty.add(i.dataset.r); saveBtn.disabled = false; saveBtn.classList.add('btn-warning'); saveBtn.classList.remove('btn-primary');
+      });
+      DF.shell.onLeave(() => { if (dirty.size) UI.toast('Unsaved role changes were discarded', 'warning'); });
+      saveBtn.onclick = async () => {
+        for (const key of dirty) {
+          const r = roles.find(x => x.key === key);
+          const res = await UI.call('PUT', `/admin/roles/${key}`, { label: r.label, description: r.description, permissions: [...state[key]] });
+          if (!res) return;
+        }
+        dirty.clear(); UI.toast('Role permissions saved', 'success'); tabs.roles(pane);
+      };
+      const ask = (title, value) => UI.prompt('Role name', { title, value });
+      pane.querySelector('[data-newrole]').onclick = async () => {
+        const label = await ask('New role', ''); if (!label || !label.trim()) return;
+        if (await UI.call('POST', '/admin/roles', { label: label.trim(), permissions: ['search'] })) { UI.toast('Role created — tick its permissions, then Save', 'success'); tabs.roles(pane); }
+      };
+      pane.querySelectorAll('[data-dup]').forEach(b => b.onclick = async () => {
+        const src = roles.find(x => x.key === b.dataset.dup);
+        const label = await ask('Duplicate role', src.label + ' (copy)'); if (!label || !label.trim()) return;
+        if (await UI.call('POST', '/admin/roles', { label: label.trim(), permissions: [...state[src.key]] })) { UI.toast('Role created', 'success'); tabs.roles(pane); }
+      });
+      pane.querySelectorAll('[data-rename]').forEach(b => b.onclick = async () => {
+        const r = roles.find(x => x.key === b.dataset.rename);
+        const label = await ask('Rename role', r.label); if (!label || !label.trim()) return;
+        if (await UI.call('PUT', `/admin/roles/${r.key}`, { label: label.trim(), description: r.description, permissions: [...state[r.key]] })) { dirty.delete(r.key); tabs.roles(pane); }
+      });
+      pane.querySelectorAll('[data-resetrole]').forEach(b => b.onclick = async () => {
+        if (await UI.confirm('Reset this role to its default name and permissions?') && await UI.call('POST', `/admin/roles/${b.dataset.resetrole}/reset`)) { dirty.delete(b.dataset.resetrole); tabs.roles(pane); }
+      });
+      pane.querySelectorAll('[data-delrole]').forEach(b => b.onclick = async () => {
+        const r = roles.find(x => x.key === b.dataset.delrole);
+        if (await UI.confirm(`Delete role "${r.label}"?`, { kind: 'danger', ok: 'Delete' }) && await UI.call('DELETE', `/admin/roles/${r.key}`)) { dirty.delete(r.key); UI.toast('Role deleted', 'success'); tabs.roles(pane); }
+      });
+    },
     async users(pane) {
       const users = await UI.call('GET', '/admin/users'); if (!users) return;
       pane.innerHTML = `<div class="df-card"><div class="df-card-header"><h6>Users</h6><button class="btn btn-sm btn-primary ms-auto" data-new><i class="bi bi-person-plus"></i> New user</button></div>
         <div class="table-responsive"><table class="table table-hover mb-0 align-middle"><thead><tr><th>User</th><th>Role</th><th>Department</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>
         ${users.map(u => `<tr><td><b>${esc(u.display_name)}</b><div class="fs-8 text-muted-2">@${esc(u.username)}</div></td>
-          <td><select class="form-select form-select-sm" data-role="${esc(u.id)}" style="width:auto">${Object.entries(DF.ROLES).map(([k, r]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></td>
+          <td><select class="form-select form-select-sm" data-role="${esc(u.id)}" style="width:auto">${Object.entries(DF.ROLES).filter(([k]) => k === u.role || DF.roles.within(k, DF.auth.current())).map(([k, r]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></td>
           <td class="fs-7">${esc(u.department || '-')}</td>
           <td>${u.active ? '<span class="badge text-bg-success">Active</span>' : '<span class="badge text-bg-secondary">Disabled</span>'} ${u.locked ? '<span class="badge text-bg-warning">Locked</span>' : ''}</td>
           <td class="fs-7">${U.formatDate(u.last_login_at)}</td>
           <td class="text-end text-nowrap"><button class="btn btn-sm btn-outline-secondary" data-reset="${esc(u.id)}">Reset password</button> <button class="btn btn-sm btn-outline-${u.active ? 'danger' : 'success'}" data-active="${esc(u.id)}" data-v="${u.active ? 0 : 1}">${u.active ? 'Disable' : 'Enable'}</button></td></tr>`).join('')}
         </tbody></table></div></div>
-        <div class="df-card mt-3"><div class="df-card-header"><h6>Role permissions (RBAC)</h6></div><table class="table table-sm mb-0">${Object.values(DF.ROLES).map(r => `<tr><td class="fw-semibold">${esc(r.label)}</td><td class="fs-7">${r.permissions.map(p => `<span class="badge text-bg-light border me-1">${esc(p === '*' ? 'everything' : p)}</span>`).join('')}</td></tr>`).join('')}</table></div>`;
+        <div class="df-card mt-3"><div class="df-card-header"><h6>Role permissions (RBAC)</h6>${DF.authz.can('*') ? '<a class="btn btn-sm btn-outline-primary ms-auto" href="#/admin?tab=roles"><i class="bi bi-pencil-square"></i> Edit roles & permissions</a>' : ''}</div><table class="table table-sm mb-0">${Object.values(DF.ROLES).map(r => `<tr><td class="fw-semibold">${esc(r.label)}</td><td class="fs-7">${r.permissions.map(p => `<span class="badge text-bg-light border me-1">${esc(p === '*' ? 'everything' : p)}</span>`).join('') || '<span class="text-muted-2">no permissions</span>'}</td></tr>`).join('')}</table></div>`;
       pane.querySelector('[data-new]').onclick = () => {
         const d = UI.modal({ title: 'New user', size: 'md', body: `<form class="row g-2" data-f>
             <div class="col-6"><label class="form-label">Username</label><input class="form-control" name="username" required></div>
             <div class="col-6"><label class="form-label">Display name</label><input class="form-control" name="display_name"></div>
-            <div class="col-6"><label class="form-label">Role</label><select class="form-select" name="role">${Object.entries(DF.ROLES).map(([k, r]) => `<option value="${k}" ${k === 'user' ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></div>
+            <div class="col-6"><label class="form-label">Role</label><select class="form-select" name="role">${Object.entries(DF.ROLES).filter(([k]) => DF.roles.within(k, DF.auth.current())).map(([k, r]) => `<option value="${k}" ${k === 'user' ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></div>
             <div class="col-6"><label class="form-label">Department</label><input class="form-control" name="department"></div>
             <div class="col-12"><label class="form-label">Initial password</label><input class="form-control" type="password" name="password" required autocomplete="new-password"><div class="form-text">At least 8 characters with letters and numbers.</div></div></form>`,
         footer: '<button class="btn btn-light" data-bs-dismiss="modal">Cancel</button><button class="btn btn-primary" data-ok>Create</button>' });
@@ -150,6 +215,7 @@
           <p class="text-danger">Restoring REPLACES all DocFinder data in this browser profile. The full-text index is rebuilt afterwards.</p>
           <input type="file" class="form-control mb-2" accept=".json,application/json" data-file><button class="btn btn-outline-danger" data-restore disabled>Restore from backup</button></div></div></div></div>`;
       pane.querySelector('[data-export]').onclick = async () => { const b = await UI.call('GET', '/admin/backup'); if (b) U.download(`docfinder-backup-${b.created_at.slice(0, 19).replace(/[:T]/g, '-')}.json`, JSON.stringify(b)); };
+      if (!DF.authz.can('*')) { const f = pane.querySelector('[data-file]'); f.closest('.df-card-body').innerHTML = '<p class="text-muted-2 mb-0"><i class="bi bi-lock"></i> Only an Administrator can restore a backup.</p>'; return; }
       const file = pane.querySelector('[data-file]'), btn = pane.querySelector('[data-restore]');
       file.onchange = () => { btn.disabled = !file.files.length; };
       btn.onclick = async () => {
@@ -164,11 +230,14 @@
   };
 
   DF.pages.admin = {
-    title: 'Admin Panel', perm: '*',
+    title: 'Admin Panel', perm: ['*'].concat(DF.ADMIN_PERMISSIONS),
     async render(el, p) {
-      const tab = tabs[p.tab] ? p.tab : 'users';
+      const all = [['users', 'Users & Roles', 'bi-people', 'users.manage'], ['roles', 'Roles & Permissions', 'bi-person-lock', '*'], ['policies', 'Access Policies', 'bi-shield-lock', 'policies.manage'], ['settings', 'Settings', 'bi-sliders', 'settings.manage'], ['ai', 'Local AI', 'bi-cpu', 'settings.manage'], ['audit', 'Audit Log', 'bi-journal-text', 'audit.view'], ['backup', 'Backup & Recovery', 'bi-safe', 'backup.manage']];
+      const allowed = all.filter(t => DF.authz.can(t[3]));
+      if (!allowed.length) { el.innerHTML = UI.empty('bi-shield-lock', 'You do not have permission to view this page.'); return; }
+      const tab = allowed.some(t => t[0] === p.tab) ? p.tab : allowed[0][0];
       el.innerHTML = `<h1 class="df-page-title mb-3">Admin Panel</h1>
-        <ul class="nav nav-pills mb-3 gap-1 flex-wrap">${[['users', 'Users & Roles', 'bi-people'], ['policies', 'Access Policies', 'bi-shield-lock'], ['settings', 'Settings', 'bi-sliders'], ['ai', 'Local AI', 'bi-cpu'], ['audit', 'Audit Log', 'bi-journal-text'], ['backup', 'Backup & Recovery', 'bi-safe']].map(([k, l, i]) => `<li class="nav-item"><a class="nav-link ${tab === k ? 'active' : ''}" href="#/admin?tab=${k}"><i class="bi ${i}"></i> ${l}</a></li>`).join('')}</ul>
+        <ul class="nav nav-pills mb-3 gap-1 flex-wrap">${allowed.map(([k, l, i]) => `<li class="nav-item"><a class="nav-link ${tab === k ? 'active' : ''}" href="#/admin?tab=${k}"><i class="bi ${i}"></i> ${l}</a></li>`).join('')}</ul>
         <div data-pane></div>`;
       await tabs[tab](el.querySelector('[data-pane]'), p);
     }

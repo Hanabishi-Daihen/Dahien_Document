@@ -12,7 +12,7 @@
         el.innerHTML = `
           <div class="d-flex align-items-center mb-3 gap-2 flex-wrap"><h1 class="df-page-title">Indexing Monitor</h1>
             <div class="ms-auto d-flex gap-2">${DF.authz.can('indexing.run') && cur ? '<button class="btn btn-outline-danger btn-sm" data-cancel><i class="bi bi-stop-circle"></i> Cancel</button>' : ''}
-            ${DF.authz.can('*') ? '<button class="btn btn-outline-secondary btn-sm" data-rebuild><i class="bi bi-tools"></i> Rebuild search index</button>' : ''}</div></div>
+            ${DF.authz.can('indexing.rebuild') ? '<button class="btn btn-outline-secondary btn-sm" data-rebuild><i class="bi bi-tools"></i> Rebuild search index</button>' : ''}</div></div>
           <div class="row g-3 mb-3">
             <div class="col-md-4"><div class="df-card df-kpi"><div class="ic bg-primary-subtle text-primary"><i class="bi bi-files"></i></div><div><div class="v">${r.stats.documents.toLocaleString()}</div><div class="l">Documents in index</div></div></div></div>
             <div class="col-md-4"><div class="df-card df-kpi"><div class="ic bg-info-subtle text-info"><i class="bi bi-tags"></i></div><div><div class="v">${r.stats.metaTerms.toLocaleString()}</div><div class="l">Metadata terms</div></div></div></div>
@@ -62,7 +62,7 @@
           </ul></div></div>
           <div class="col-lg-4"><div class="df-card h-100"><div class="df-card-header"><h6>Storage & performance</h6></div><div class="df-card-body fs-7">
             ${st ? `<div>Used: <b>${U.formatBytes(st.usage)}</b> of ${U.formatBytes(st.quota)} quota</div><div class="progress my-2" style="height:6px"><div class="progress-bar" style="width:${Math.min(100, (st.usage / st.quota) * 100).toFixed(1)}%"></div></div>
-              <div>Persistent storage: ${st.persisted ? '<span class="text-success">granted</span>' : '<span class="text-warning">not granted</span>'} ${!st.persisted && DF.authz.can('*') ? '<button class="btn btn-link btn-sm p-0" data-persist>Request</button>' : ''}</div>` : 'Storage estimate unavailable'}
+              <div>Persistent storage: ${st.persisted ? '<span class="text-success">granted</span>' : '<span class="text-warning">not granted</span>'} ${!st.persisted && DF.authz.can('settings.manage') ? '<button class="btn btn-link btn-sm p-0" data-persist>Request</button>' : ''}</div>` : 'Storage estimate unavailable'}
             <div class="mt-2">Search probe: <b>${h.search.probe_ms} ms</b> (target P95 ≤ 3000 ms)</div>
             ${h.memory ? `<div>JS memory: ${h.memory.usedMB} MB / ${h.memory.limitMB} MB</div>` : ''}
             <hr><table class="table table-sm mb-0">${Object.entries(h.counts).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="text-end">${v.toLocaleString()}</td></tr>`).join('')}</table>
