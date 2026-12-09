@@ -9,16 +9,19 @@
       const r = await UI.call('GET', '/notifications', { type: p.type, from: p.from, to: p.to, unread: p.unread === '1', priority: p.priority, limit: 500 });
       if (!r) return;
       const go = (patch) => DF.shell.go('notifications', Object.assign({}, p, patch));
+      const filters = { type: p.type, from: p.from, to: p.to, unread: p.unread === '1', priority: p.priority };
+      const filtered = !!(p.type || p.from || p.to || p.unread === '1' || p.priority);
       el.innerHTML = `
         <div class="d-flex align-items-center mb-3 flex-wrap gap-2"><h1 class="df-page-title">Notification Center</h1><span class="badge rounded-pill text-bg-danger">${r.unread} unread</span>
-          <button class="btn btn-sm btn-outline-primary ms-auto" data-all><i class="bi bi-check2-all"></i> Mark all as read</button></div>
+          <button class="btn btn-sm btn-outline-primary ms-auto" data-all ${r.unread ? '' : 'disabled'}><i class="bi bi-check2-all"></i> Mark all as read</button>
+          <button class="btn btn-sm btn-outline-danger" data-clear-list ${r.total ? '' : 'disabled'}><i class="bi bi-trash3"></i> Clear ${filtered ? 'shown' : 'all'} (${r.total.toLocaleString()})</button></div>
         <div class="df-card mb-3"><div class="df-card-body d-flex flex-wrap gap-2 align-items-end">
           <div><label class="form-label fs-7 mb-0">Type</label><select class="form-select form-select-sm" data-f="type"><option value="">All types</option>${Object.entries(DF.NOTIFICATION_TYPES).map(([k, t]) => `<option value="${k}" ${p.type === k ? 'selected' : ''}>${t.label}</option>`).join('')}</select></div>
           <div><label class="form-label fs-7 mb-0">Priority</label><select class="form-select form-select-sm" data-f="priority"><option value="">Any</option>${['critical', 'high', 'normal', 'low'].map(x => `<option ${p.priority === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
           <div><label class="form-label fs-7 mb-0">From</label><input type="date" class="form-control form-control-sm" data-f="from" value="${esc(p.from || '')}"></div>
           <div><label class="form-label fs-7 mb-0">To</label><input type="date" class="form-control form-control-sm" data-f="to" value="${esc(p.to || '')}"></div>
           <div class="form-check ms-2"><input class="form-check-input" type="checkbox" id="nu" data-f="unread" ${p.unread === '1' ? 'checked' : ''}><label class="form-check-label" for="nu">Unread only</label></div>
-          <a href="#/notifications" class="btn btn-sm btn-light ms-auto">Clear</a>
+          ${filtered ? '<a href="#/notifications" class="btn btn-sm btn-light ms-auto" data-reset><i class="bi bi-x-circle"></i> Reset filters</a>' : ''}
         </div></div>
         <div class="df-card">${r.items.length ? r.items.map(n => `
           <div class="df-notif ${n.read ? '' : 'unread'}">${UI.notifIcon(n.type)}
@@ -27,10 +30,16 @@
                 ${n.priority !== 'normal' ? `<span class="badge text-bg-${{ critical: 'danger', high: 'warning', low: 'light border' }[n.priority]}">${esc(n.priority)}</span>` : ''}${n.watched ? '<span class="badge text-bg-primary"><i class="bi bi-eye"></i> Watched</span>' : ''}</div>
               <div class="fs-7 text-muted-2 text-truncate">${esc((DF.NOTIFICATION_TYPES[n.type] || {}).label || n.type)} · ${esc(n.message)}</div>
             </div>
-            <div class="text-end flex-shrink-0"><div class="fs-8 text-muted-2">${U.formatDate(n.created_at)}</div><button class="btn btn-link btn-sm p-0" data-read="${esc(n.id)}" data-v="${n.read ? 0 : 1}">${n.read ? 'Mark unread' : 'Mark read'}</button></div>
+            <div class="text-end flex-shrink-0"><div class="fs-8 text-muted-2">${U.formatDate(n.created_at)}</div><button class="btn btn-link btn-sm p-0" data-read="${esc(n.id)}" data-v="${n.read ? 0 : 1}">${n.read ? 'Mark unread' : 'Mark read'}</button><button class="btn btn-link btn-sm p-0 ms-2 text-danger" data-clear1="${esc(n.id)}" title="Remove from my list"><i class="bi bi-x-lg"></i></button></div>
           </div>`).join('') : UI.empty('bi-bell-slash', 'No notifications match these filters.')}</div>`;
       el.querySelectorAll('[data-f]').forEach(i => i.onchange = () => go({ [i.dataset.f]: i.type === 'checkbox' ? (i.checked ? '1' : '') : i.value }));
       el.querySelector('[data-all]').onclick = async () => { await UI.call('POST', '/notifications/read-all'); DF.shell.reload(); };
+      el.querySelector('[data-clear-list]').onclick = async () => {
+        if (!(await UI.confirm(`Remove ${r.total.toLocaleString()} ${filtered ? 'notifications matching these filters' : 'notifications'} from your list? Other users keep theirs. Documents are not affected.`, { title: 'Clear notifications', ok: 'Clear', kind: 'danger' }))) return;
+        const c = await UI.call('POST', '/notifications/clear', filters);
+        if (c) { UI.toast(`${c.cleared.toLocaleString()} notifications cleared`, 'success'); DF.shell.go('notifications', {}); }
+      };
+      el.querySelectorAll('[data-clear1]').forEach(b => b.onclick = async () => { if (await UI.call('POST', `/notifications/${b.dataset.clear1}/clear`)) DF.shell.reload(); });
       el.querySelectorAll('[data-read]').forEach(b => b.onclick = async () => { await UI.call('POST', `/notifications/${b.dataset.read}/read`, { read: b.dataset.v === '1' }); DF.shell.reload(); });
     }
   };

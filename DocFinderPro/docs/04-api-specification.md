@@ -116,3 +116,11 @@ On reader PCs `POST /admin/sources/{id}/sync` returns 409.
 | GET | /api/v1/admin/scope/analyze/status | sources.view | Progress of a running analysis |
 
 `GET /admin/sources` adds `scope_effective`, `scope_inherited`. Documents carry `index_level` (`content` / `meta`). Indexing job stats add `meta`, `skipped`, `removed_by_scope`.
+
+## Notifications — clear
+| Method | Path | Permission | Notes |
+|---|---|---|---|
+| POST | /api/v1/notifications/clear | search | Same filters as GET (`type, priority, from, to, unread`); removes matches from the current user's list (`cleared_by`) → `{ cleared }` |
+| POST | /api/v1/notifications/{id}/clear | search | One notification |
+
+`GET /notifications` now also returns `total` (count matching the filters).

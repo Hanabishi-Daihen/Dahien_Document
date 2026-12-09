@@ -304,7 +304,7 @@
       }
       if ((a.notifications || 0) < (m.notifications || 0)) {
         const data = (await readJSON(P.notifications)) || { notifications: [] };
-        for (const n of data.notifications) { const l = await DF.db.get('notifications', n.id); if (l) n.read_by = Array.from(new Set([...(n.read_by || []), ...(l.read_by || [])])); }
+        for (const n of data.notifications) { const l = await DF.db.get('notifications', n.id); if (l) { n.read_by = Array.from(new Set([...(n.read_by || []), ...(l.read_by || [])])); n.cleared_by = Array.from(new Set([...(n.cleared_by || []), ...(l.cleared_by || [])])); } }
         if (data.notifications.length) await DF.db.putMany('notifications', data.notifications);
         a.notifications = m.notifications; DF.events.emit('notifications:changed');
       }

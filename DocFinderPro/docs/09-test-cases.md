@@ -97,3 +97,11 @@ node tests/e2e.test.js
 | 15.4 | Save "important only" + skip `References/IEC`, `*Salary*`; sync | Skipped docs removed silently; only category documents keep text; others found by name only; no file read |
 | 15.5 | Invalid mode | 400 |
 | 15.6 | Back to default scope; sync | Text and skipped folders indexed again |
+
+## 16. Notification Center (automated, §16)
+| # | Case | Expected |
+|---|------|----------|
+| 16.1 | No filter set | "Reset filters" hidden (previously a "Clear" button that did nothing) |
+| 16.2 | Filter Type → Clear shown | Only matching notifications leave my list; others stay |
+| 16.3 | × on one item | That item leaves my list |
+| 16.4 | Clear all | My list empty; button disabled; other users unaffected |

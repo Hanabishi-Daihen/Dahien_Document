@@ -219,22 +219,42 @@
     const watched = new Set((await DF.db.getByIndex('favorites', 'user_id', ctx.user.id)).filter(f => f.watch).map(f => f.document_id));
     return all.filter(n => {
       if (n.user_id && n.user_id !== ctx.user.id) return false;
+      if ((n.cleared_by || []).includes(ctx.user.id)) return false;     // removed from this user's list
       if (n.document_id) { const d = DF.search.getDoc(n.document_id); if (d && !ctx.canAccess(d)) return false; }
       if (n.source_id && !n.document_id) { const s = ctx.sourcesById[n.source_id]; if (s && !DF.authz.canAccessSource(s, ctx.user)) return false; }
       if (['indexing_failed', 'server_offline', 'source_connection_failed', 'ai_service_offline', 'permission_changed'].includes(n.type) && !admin) return false;
       return true;
     }).map(n => Object.assign({}, n, { read: n.read_by.includes(ctx.user.id), watched: !!(n.document_id && watched.has(n.document_id)) }));
   }
-  route('GET', '/notifications', { perm: 'search', access: true, schema: { type: { type: 'string', max: 40 }, from: { type: 'string', max: 10 }, to: { type: 'string', max: 10 }, unread: { type: 'bool', default: false }, priority: { type: 'string', max: 10 }, limit: { type: 'int', min: 1, maxv: 1000, default: 200 } } }, async (ctx) => {
-    const { input } = ctx;
-    let list = await visibleNotifications(ctx);
+  const notifFilters = { type: { type: 'string', max: 40 }, from: { type: 'string', max: 10 }, to: { type: 'string', max: 10 }, unread: { type: 'bool', default: false }, priority: { type: 'string', max: 10 } };
+  function filterNotifications(list, input) {
     if (input.type) list = list.filter(n => n.type === input.type);
     if (input.priority) list = list.filter(n => n.priority === input.priority);
     if (input.unread) list = list.filter(n => !n.read);
     if (input.from) list = list.filter(n => n.created_at.slice(0, 10) >= input.from);
     if (input.to) list = list.filter(n => n.created_at.slice(0, 10) <= input.to);
-    list.sort((a, b) => b.created_at.localeCompare(a.created_at));
-    return { unread: (await visibleNotifications(ctx)).filter(n => !n.read).length, items: list.slice(0, input.limit) };
+    return list;
+  }
+  route('GET', '/notifications', { perm: 'search', access: true, schema: Object.assign({ limit: { type: 'int', min: 1, maxv: 1000, default: 200 } }, notifFilters) }, async (ctx) => {
+    const { input } = ctx;
+    const all = await visibleNotifications(ctx);
+    const list = filterNotifications(all, input).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return { unread: all.filter(n => !n.read).length, total: list.length, items: list.slice(0, input.limit) };
+  });
+  /** Remove notifications from the current user's list only (other users keep theirs). Same filters as GET. */
+  async function clearFor(user, rows) {
+    for (const row of rows) { row.cleared_by = Array.from(new Set([...(row.cleared_by || []), user.id])); if (!row.read_by.includes(user.id)) row.read_by.push(user.id); }
+    if (rows.length) await DF.db.putMany('notifications', rows);
+    DF.events.emit('notifications:changed'); return rows.length;
+  }
+  route('POST', '/notifications/clear', { perm: 'search', access: true, schema: notifFilters }, async (ctx) => {
+    const list = filterNotifications(await visibleNotifications(ctx), ctx.input);
+    const rows = []; for (const n of list) { const row = await DF.db.get('notifications', n.id); if (row) rows.push(row); }
+    return { cleared: await clearFor(ctx.user, rows) };
+  });
+  route('POST', '/notifications/{id}/clear', { perm: 'search', schema: { id: { type: 'uuid', required: true } } }, async ({ input, user }) => {
+    const n = await DF.db.get('notifications', input.id); if (!n) throw err(404, 'Not found');
+    return { cleared: await clearFor(user, [n]) };
   });
   route('POST', '/notifications/{id}/read', { perm: 'search', schema: { id: { type: 'uuid', required: true }, read: { type: 'bool', default: true } } }, async ({ input, user }) => {
     const n = await DF.db.get('notifications', input.id); if (!n) throw err(404, 'Not found');
