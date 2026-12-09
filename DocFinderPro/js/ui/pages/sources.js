@@ -99,8 +99,7 @@
         if (!(await UI.confirm(`Remove source "${s.name}" and its ${s.document_count || 0} indexed documents from DocFinder? Source files are NOT touched.`, { title: 'Remove source', ok: 'Remove', kind: 'danger' }))) return;
         const r = await UI.call('DELETE', `/admin/sources/${s.id}`); if (r) { UI.toast(`Removed (${r.removed} documents un-indexed)`, 'success'); DF.shell.reload(); }
       });
-      const off = DF.events.on('indexing:done', () => DF.shell.reload());
-      DF.pages.sources.destroy = off;
+      DF.shell.listen('indexing:done', U.debounce(() => DF.shell.reload(), 500));
     }
   };
 })();

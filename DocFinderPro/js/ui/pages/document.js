@@ -24,7 +24,7 @@
       const row = (k, v) => `<tr><th class="text-muted-2 fw-normal" style="width:34%">${k}</th><td class="text-break">${v}</td></tr>`;
       const fmtList = (a) => (a && a.length ? a.map(x => `<span class="badge text-bg-light border me-1">${esc(x)}</span>`).join('') : '-');
       el.innerHTML = `
-        <nav class="fs-7 mb-2"><a href="javascript:history.back()"><i class="bi bi-arrow-left"></i> Back</a></nav>
+        <nav class="fs-7 mb-2"><button type="button" class="btn btn-link btn-sm p-0" data-back><i class="bi bi-arrow-left"></i> Back</button></nav>
         <div class="df-card mb-3"><div class="df-card-body d-flex gap-3 align-items-start flex-wrap">
           <div style="font-size:2.6rem">${UI.fileIcon(d.file_type)}</div>
           <div class="flex-grow-1 min-w-0">
@@ -81,7 +81,7 @@
           pane.innerHTML = '<div class="text-center p-5"><div class="spinner-border text-primary"></div></div>';
           const p = await UI.call('GET', `/documents/${d.id}/preview`);
           UI.renderPreview(pane, p);
-          DF.pages.document.destroy = () => { if (pane._revoke) URL.revokeObjectURL(pane._revoke); };
+          if (pane._revoke) { const url = pane._revoke; pane._revoke = null; DF.shell.onLeave(() => URL.revokeObjectURL(url)); }
         },
         revisions: async () => {
           const r = await UI.call('GET', `/documents/${d.id}/versions`); if (!r) return;
@@ -116,6 +116,7 @@
       el.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { el.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('active', x === b)); panes[b.dataset.tab](); history.replaceState(null, '', `#/document/${d.id}?tab=${b.dataset.tab}`); });
       (panes[tab] || panes.overview)();
 
+      el.querySelector('[data-back]').onclick = () => DF.shell.back();
       const dl = el.querySelector('[data-dl]'); if (dl) dl.onclick = () => UI.download(d.id);
       el.querySelector('[data-copy]').onclick = async () => { try { await navigator.clipboard.writeText(d.path); UI.toast('Path copied', 'success'); } catch (e) { UI.toast(d.path); } };
       el.querySelector('[data-fav]').onclick = async () => {

@@ -37,8 +37,15 @@
   const publicUser = (u) => u && ({ id: u.id, username: u.username, display_name: u.display_name, role: u.role, department: u.department, active: u.active, created_at: u.created_at, last_login_at: u.last_login_at });
 
   // ---------------- Audit ----------------
+  const recentAudit = new Map();   // collapse identical view/preview events fired within a few seconds
   const Audit = {
     async log(action, detail = {}, outcome = 'success') {
+      if (/^document\.(view|preview)$/.test(action) && detail.document_id) {
+        const key = `${currentUser && currentUser.id}|${action}|${detail.document_id}`; const now = Date.now();
+        if (now - (recentAudit.get(key) || 0) < 10000) return;
+        recentAudit.set(key, now);
+        if (recentAudit.size > 500) recentAudit.clear();
+      }
       try {
         await DF.db.put('audit_logs', {
           id: U.uuid(), created_at: U.nowUtc(),

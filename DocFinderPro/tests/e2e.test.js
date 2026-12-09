@@ -209,6 +209,20 @@ os.remove(os.path.join(root,'HR/Salary/Salary_2025.csv'))`]);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
   check('mobile layout has no horizontal overflow', !overflow);
 
+  console.log('11. Regression: listener leak, Back button, PDF timezone');
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  for (let i = 0; i < 4; i++) { await page.goto(base + '#/sources'); await page.waitForTimeout(250); await page.goto(base + '#/indexing'); await page.waitForTimeout(250); }
+  await page.goto(base + '#/search?q=wiring'); await page.waitForTimeout(400);
+  await page.goto(base + '#/document/' + v21.id); await page.waitForSelector('[data-back]');
+  const views0 = await page.evaluate(() => DF.db.getAll('audit_logs').then(a => a.filter(x => x.action === 'document.view').length));
+  await page.evaluate(() => { for (let i = 0; i < 5; i++) DF.events.emit('indexing:done', {}); });
+  await page.waitForTimeout(1500);
+  const views1 = await page.evaluate(() => DF.db.getAll('audit_logs').then(a => a.filter(x => x.action === 'document.view').length));
+  check('indexing events do not re-open the document page', views1 === views0, { views0, views1 });
+  await page.click('[data-back]'); await page.waitForTimeout(400);
+  check('Back button returns to previous page', (await page.evaluate(() => location.hash)) === '#/search?q=wiring', await page.evaluate(() => location.hash));
+  const tz = await page.evaluate(() => [DF.extractors.pdfDate("D:20261031170600+07'00'"), DF.extractors.pdfDate('D:20261031100600Z')]);
+  check('PDF date honours timezone offset', tz[0] === '2026-10-31T10:06:00.000Z' && tz[1] === '2026-10-31T10:06:00.000Z', tz);
   check('no uncaught page errors', errors.filter(e => !/favicon|ERR_FILE_NOT_FOUND|localhost:9|ERR_UNSAFE_PORT/.test(e)).length === 0, errors);
   await browser.close();
   console.log(`\n${passed} passed, ${failed} failed`);

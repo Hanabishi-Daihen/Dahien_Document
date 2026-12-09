@@ -88,9 +88,12 @@
   }
 
   function pdfDate(s) {
-    const m = /D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?/.exec(s || '');
+    const m = /D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?([Zz+\-])?(\d{2})?'?(\d{2})?/.exec(s || '');
     if (!m) return null;
-    const d = new Date(Date.UTC(+m[1], (+m[2] || 1) - 1, +m[3] || 1, +m[4] || 0, +m[5] || 0, +m[6] || 0));
+    let ms = Date.UTC(+m[1], (+m[2] || 1) - 1, +m[3] || 1, +m[4] || 0, +m[5] || 0, +m[6] || 0);
+    if (m[7] === '+' || m[7] === '-') ms -= (m[7] === '+' ? 1 : -1) * ((+m[8] || 0) * 60 + (+m[9] || 0)) * 60000;
+    else if (!m[7]) ms += new Date(ms).getTimezoneOffset() * 60000; // no zone given: treat as local time
+    const d = new Date(ms);
     return isNaN(d) ? null : d.toISOString();
   }
 
@@ -164,5 +167,5 @@
     }
   }
 
-  DF.extractors = { extract, xlsx, decodeText, stripTags };
+  DF.extractors = { extract, xlsx, decodeText, stripTags, pdfDate };
 })();

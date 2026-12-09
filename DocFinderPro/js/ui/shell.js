@@ -151,6 +151,10 @@
 
   // ---------------- Router ----------------
   let current = null;
+  let cleanups = [];            // page-scoped resources (event listeners, blob URLs)
+  let renderSeq = 0;            // ignore stale renders when the user navigates quickly
+  const visited = [];           // in-app navigation history for the Back button
+  function runCleanups() { const c = cleanups; cleanups = []; c.forEach(fn => { try { fn(); } catch (e) { /* ignore */ } }); }
   function parseHash() {
     const h = location.hash.replace(/^#\/?/, '');
     const [path, qs] = h.split('?');
@@ -164,12 +168,20 @@
     document.body.classList.remove('df-nav-open');
     if (page.perm && !DF.authz.can(page.perm)) { el().innerHTML = UI.empty('bi-shield-lock', 'You do not have permission to view this page.'); return; }
     for (const a of document.querySelectorAll('.df-nav a')) a.classList.toggle('active', a.dataset.route === r.page || (!DF.pages[r.page] && a.dataset.route === 'home'));
-    if (current && current.destroy) { try { current.destroy(); } catch (e) { /* ignore */ } }
+    runCleanups();
+    // A modal left open (e.g. preview) must not cover the next page.
+    document.querySelectorAll('.modal.show').forEach(m => { const i = bootstrap.Modal.getInstance(m); if (i) i.hide(); else m.remove(); });
+    document.querySelectorAll('.modal-backdrop').forEach(b => b.remove());
+    document.body.classList.remove('modal-open'); document.body.style.removeProperty('overflow'); document.body.style.removeProperty('padding-right');
+    const seq = ++renderSeq;
+    const h = location.hash || '#/home';
+    if (visited[visited.length - 1] !== h) { visited.push(h); if (visited.length > 50) visited.shift(); }
     current = page;
     document.title = `${page.title || ''} · ${DF.APP.name}`;
     el().innerHTML = '<div class="text-center p-5"><div class="spinner-border text-primary"></div></div>';
     try { await page.render(el(), r.params, r.arg); }
-    catch (e) { DF.log.error('ui', 'Page render failed', e); el().innerHTML = UI.empty('bi-bug', 'Something went wrong while loading this page: ' + e.message); }
+    catch (e) { if (seq !== renderSeq) return; DF.log.error('ui', 'Page render failed', e); el().innerHTML = UI.empty('bi-bug', 'Something went wrong while loading this page: ' + e.message); }
+    if (seq !== renderSeq) return;
     el().focus({ preventScroll: true });
   }
   const el = () => document.getElementById('df-page');
@@ -177,12 +189,23 @@
   const Shell = {
     go(page, params) { const qs = params ? new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString() : ''; const h = `#/${page}${qs ? '?' + qs : ''}`; if (location.hash === h) route(); else location.hash = h; },
     reload: route,
+    /** Subscribe to an app event only while the current page is shown. */
+    listen(evt, fn) { cleanups.push(DF.events.on(evt, fn)); },
+    /** Run fn when the user leaves (or reloads) the current page. */
+    onLeave(fn) { cleanups.push(fn); },
+    /** In-app Back: previous DocFinder page, or a fallback route. */
+    back(fallback = '#/search') {
+      visited.pop();
+      const prev = visited.pop();
+      location.hash = prev || fallback;
+    },
     async start() {
       const st = await DF.api.get('/setup/status');
       if (st.ok && st.data.needsSetup) return authScreen(true);
       if (!DF.auth.current()) await DF.auth.restore();
       if (!DF.auth.current()) return authScreen(false);
       const me = await UI.call('GET', '/auth/me');
+      runCleanups(); visited.length = 0;
       layout(me);
       refreshBadges(); renderAiStatus(DF.ai.state()); renderIndexStatus(DF.indexer.status().running);
       route();

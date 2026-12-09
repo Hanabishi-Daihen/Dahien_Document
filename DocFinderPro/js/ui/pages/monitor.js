@@ -37,8 +37,8 @@
       };
       await draw();
       const t = U.debounce(draw, 800);
-      const offs = [DF.events.on('indexing:progress', t), DF.events.on('indexing:done', draw)];
-      DF.pages.indexing.destroy = () => offs.forEach(o => o());
+      DF.shell.listen('indexing:progress', t);
+      DF.shell.listen('indexing:done', draw);
     }
   };
 
