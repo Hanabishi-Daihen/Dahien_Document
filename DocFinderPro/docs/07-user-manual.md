@@ -44,7 +44,7 @@ Favorites & Watchlist · Saved Searches (และประวัติการ
 * **Source Management** — เพิ่มแหล่งข้อมูล, Connect (ต้องกดทุกครั้งที่เปิด browser ใหม่ ถ้าสถานะ Needs access), Sync now, Access (role/user), Enable/Disable, ลบ source (ไม่กระทบไฟล์)
 * **Indexing Monitor** — งานที่กำลังทำ, ประวัติ, error, Cancel, Rebuild index
 * **System Health** — ความสามารถของ browser, พื้นที่จัดเก็บ, เวลา search, สถานะ AI/source, error ล่าสุด
-* **Admin Panel** — Users & Roles, Access Policies (ซ่อนโฟลเดอร์ตาม role), Settings (กฎ metadata ฯลฯ), Local AI, Audit Log (export CSV), Backup & Recovery
+* **Admin Panel** — Users & Roles, Access Policies (ซ่อนโฟลเดอร์ตาม role), Settings (กฎ metadata ฯลฯ), AI Assistant (เลือกผู้ให้บริการ AI ในเครื่องหรือ cloud + API key, โหมด LLM/Agent, นโยบายไม่ส่ง Design Sheet ขึ้น cloud), Audit Log (export CSV), Backup & Recovery
 
 ## AI Assistant (Phase 3)
 ถามเป็นภาษาไทย/อังกฤษ คำตอบอ้างอิง [S1], [S2] พร้อมชื่อไฟล์ revision และหน้า — ถ้าไม่มีหลักฐานจะตอบว่า "ไม่พบข้อมูลสนับสนุน" AI อ่านอย่างเดียว ไม่แก้ไข/ลบไฟล์

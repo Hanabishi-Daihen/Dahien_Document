@@ -220,12 +220,23 @@
 
   // ---------- settings ----------
   const SECTIONS = ['indexing', 'metadata', 'classification', 'search', 'security', 'graph', 'ai', 'branding', 'shared', 'external'];
-  route('GET', '/admin/settings', { perm: 'settings.manage' }, async () => DF.settings.get());
+  /** The AI API key is write-only through the API: responses carry only whether it is set and its last 4 characters. */
+  const maskKey = (ai) => { const k = (ai && ai.apiKey) || ''; return Object.assign({}, ai, { apiKey: '', apiKeySet: !!k, apiKeyHint: k ? '…' + k.slice(-4) : '' }); };
+  route('GET', '/admin/settings', { perm: 'settings.manage' }, async () => Object.assign({}, DF.settings.get(), { ai: maskKey(DF.settings.get().ai) }));
   route('PUT', '/admin/settings/{section}', { perm: 'settings.manage', schema: { section: { type: 'string', required: true, enum: SECTIONS }, value: { type: 'object', required: true } } }, async ({ input }) => {
     const def = DF.DEFAULT_CONFIG[input.section];
+    let keyChange = null;
+    if (input.section === 'ai') {
+      const v = input.value; const cur = DF.settings.get().ai;
+      delete v.apiKeySet; delete v.apiKeyHint;
+      if (v.apiKeyClear) keyChange = 'cleared'; delete v.apiKeyClear;
+      if (typeof v.apiKey === 'string' && v.apiKey.trim()) { v.apiKey = v.apiKey.trim(); keyChange = 'set'; }
+      else v.apiKey = keyChange === 'cleared' ? '' : cur.apiKey;        // blank field = keep the stored key
+      if (v.apiKey && (/\s/.test(v.apiKey) || v.apiKey.length > 400)) throw err(400, 'API key looks malformed');
+      validAi(Object.assign({}, DF.DEFAULT_CONFIG.ai, v), v);    // a save replaces the whole section
+    }
     for (const k of Object.keys(input.value)) if (!(k in def)) throw err(400, `Unknown setting ${input.section}.${k}`);
     if (input.section === 'metadata') for (const k of ['projectPattern', 'documentNumberPattern']) { try { new RegExp(input.value[k] || ''); } catch (e) { throw err(400, `${k} is not a valid regular expression`); } }
-    if (input.section === 'ai' && input.value.baseUrl && !/^https?:\/\/(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|[\w-]+(:\d+)?(\/|$))/i.test(input.value.baseUrl)) throw err(400, 'AI runtime must be on the internal network');
     if (input.section === 'classification') {
       const cats = input.value.categories;
       if (cats !== undefined) {
@@ -247,9 +258,28 @@
     if (input.section === 'branding' && input.value.logoUrl && !/^(data:image\/(png|jpeg|webp|gif|svg\+xml);base64,|(?![a-z]+:)[\w./ -]+\.(png|jpe?g|webp|gif|svg)$)/i.test(input.value.logoUrl)) throw err(400, 'logoUrl must be an image path inside the app folder (e.g. assets/img/logo.png) or a data:image URL');
     if (input.section === 'classification') input.value.knownDefaults = DF.DEFAULT_CONFIG.classification.categories.map(c => c.id);
     await DF.settings.save(input.section, input.value);
-    await DF.audit.log('settings.update', { section: input.section });
-    return DF.settings.get()[input.section];
+    await DF.audit.log('settings.update', Object.assign({ section: input.section }, keyChange ? { api_key: keyChange } : {}, input.section === 'ai' ? { provider: DF.settings.get().ai.runtime } : {}));
+    return input.section === 'ai' ? maskKey(DF.settings.get().ai) : DF.settings.get()[input.section];
   });
+  const INTERNAL_URL = /^https?:\/\/(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|[\w-]+(:\d+)?(\/|$))/i;
+  /** Validate AI settings: provider, endpoint per provider, mode, and the locked cloud data policy. */
+  function validAi(a, changed) {
+    const p = DF.aiRuntime.provider(a.runtime);
+    if (!p) throw err(400, `Unknown AI provider "${a.runtime}"`);
+    if (a.baseUrl) {
+      if (!p.cloud && !INTERNAL_URL.test(a.baseUrl)) throw err(400, 'A local AI runtime must be on the internal network');
+      if (p.cloud) {
+        let u; try { u = new URL(a.baseUrl); } catch (e) { throw err(400, 'Base URL is not a valid URL'); }
+        if (u.protocol !== 'https:') throw err(400, 'Cloud AI providers must use https://');
+        if (!p.custom && u.host !== new URL(p.baseUrl).host) throw err(400, `${p.label} must use ${new URL(p.baseUrl).host}`);
+      }
+    } else if (p.cloud && a.enabled) throw err(400, 'Base URL is required');
+    if (!['llm', 'agent'].includes(a.defaultMode)) throw err(400, 'defaultMode must be llm or agent');
+    for (const k of ['cloudBlockedCategories', 'cloudBlockedSources']) if (!Array.isArray(a[k]) || !a[k].every(x => typeof x === 'string')) throw err(400, `${k} must be a list`);
+    const missing = (DF.AI_CLOUD_LOCKED || []).filter(c => !a.cloudBlockedCategories.includes(c));
+    if (missing.length) throw err(400, `${missing.join(', ')} is locked: it can never be sent to a cloud AI provider and cannot be removed from cloudBlockedCategories`);
+    if (changed.agentMaxSteps !== undefined && !(changed.agentMaxSteps >= 1 && changed.agentMaxSteps <= 12)) throw err(400, 'agentMaxSteps must be 1-12');
+  }
   route('DELETE', '/admin/settings/{section}', { perm: 'settings.manage', schema: { section: { type: 'string', required: true, enum: SECTIONS } } }, async ({ input }) => {
     await DF.settings.reset(input.section); await DF.audit.log('settings.reset', { section: input.section }); return DF.settings.get()[input.section];
   });
@@ -290,6 +320,8 @@
   route('GET', '/admin/backup', { perm: 'backup.manage' }, async () => {
     const data = {};
     for (const s of BACKUP_STORES) data[s] = await DF.db.getAll(s);
+    // never write the AI API key into a backup file
+    data.settings = data.settings.map(r => r.key === 'config' && r.value && r.value.ai && r.value.ai.apiKey ? Object.assign({}, r, { value: Object.assign({}, r.value, { ai: Object.assign({}, r.value.ai, { apiKey: '' }) }) }) : r);
     await DF.audit.log('backup.export', { documents: data.documents.length });
     return { format: 'docfinder-backup', version: DF.APP.version, created_at: U.nowUtc(), data };
   });
@@ -297,7 +329,9 @@
     const b = input.backup;
     if (b.format !== 'docfinder-backup' || !b.data) throw err(400, 'Not a DocFinder backup file');
     if (!b.data.users || !b.data.users.some(u => u.role === 'admin')) throw err(400, 'Backup has no administrator account');
+    const keptKey = DF.settings.get().ai.apiKey;        // backups never contain the key: keep the one in use
     for (const s of BACKUP_STORES) { await DF.db.clear(s); if (Array.isArray(b.data[s]) && b.data[s].length) await DF.db.putMany(s, b.data[s]); }
+    if (keptKey) { const row = await DF.db.get('settings', 'config'); if (row && row.value && row.value.ai && !row.value.ai.apiKey) { row.value.ai.apiKey = keptKey; await DF.db.put('settings', row); } }
     await DF.db.clear('source_handles');
     await DF.settings.load(); await DF.roles.load(); await DF.search.init();
     const r = await DF.api.post('/admin/indexing/rebuild');
@@ -306,7 +340,13 @@
   });
 
   // ---------- AI (future-ready, optional) ----------
-  route('GET', '/ai/status', {}, async () => Object.assign(DF.ai.state(), { enabled: DF.settings.get().ai.enabled, model: DF.settings.get().ai.chatModel, runtime: DF.settings.get().ai.runtime }));
+  route('GET', '/ai/status', {}, async () => {
+    const a = DF.settings.get().ai; const p = DF.aiRuntime.provider(a.runtime);
+    return Object.assign(DF.ai.state(), {
+      enabled: a.enabled, model: a.chatModel, runtime: a.runtime, provider: p ? p.label : a.runtime, cloud: !!(p && p.cloud),
+      default_mode: a.defaultMode, allow_agent: a.allowAgent, cloud_blocked_categories: DF.aiPolicy.blockedCategories()
+    });
+  });
   route('POST', '/ai/health-check', { perm: 'health.view' }, async () => DF.ai.healthCheck());
 
   async function conversationOf(user, id, title) {
@@ -314,15 +354,19 @@
     const c = { id: U.uuid(), user_id: user.id, title: String(title).slice(0, 80), created_at: U.nowUtc(), updated_at: U.nowUtc() };
     await DF.db.put('conversations', c); return c;
   }
-  route('POST', '/ai/chat', { perm: 'ai.use', access: true, schema: { message: { type: 'string', required: true, max: 2000 }, conversation_id: { type: 'string', max: 36 }, document_ids: { type: 'array' } } }, async (ctx) => {
+  route('POST', '/ai/chat', { perm: 'ai.use', access: true, schema: { message: { type: 'string', required: true, max: 2000 }, conversation_id: { type: 'string', max: 36 }, document_ids: { type: 'array' }, mode: { type: 'string', enum: ['llm', 'agent'] } } }, async (ctx) => {
+    const a = DF.settings.get().ai;
+    const mode = ctx.input.mode || a.defaultMode || 'llm';
+    if (mode === 'agent' && !a.allowAgent) throw err(403, 'AI Agent mode is turned off by the administrator');
     const conv = await conversationOf(ctx.user, ctx.input.conversation_id, ctx.input.message);
     const history = (await DF.db.getByIndex('messages', 'conversation_id', conv.id)).sort((a, b) => a.created_at.localeCompare(b.created_at)).map(m => ({ role: m.role, content: m.content }));
     await DF.db.put('messages', { id: U.uuid(), conversation_id: conv.id, role: 'user', content: ctx.input.message, created_at: U.nowUtc() });
-    const r = await DF.rag.ask(ctx.input.message, { canAccess: ctx.canAccess, documentIds: ctx.input.document_ids || null, history });
-    const msg = { id: U.uuid(), conversation_id: conv.id, role: 'assistant', content: r.answer, citations: r.citations.map(({ text, ...c }) => c), verified: r.verified, created_at: U.nowUtc() };
+    const opts = { canAccess: ctx.canAccess, documentIds: ctx.input.document_ids || null, history };
+    const r = mode === 'agent' ? await DF.agent.run(ctx.input.message, opts) : await DF.rag.ask(ctx.input.message, opts);
+    const msg = { id: U.uuid(), conversation_id: conv.id, role: 'assistant', content: r.answer, citations: r.citations.map(({ text, ...c }) => c), verified: r.verified, mode, steps: r.steps || undefined, blocked: r.blocked || 0, created_at: U.nowUtc() };
     await DF.db.put('messages', msg);
     conv.updated_at = msg.created_at; await DF.db.put('conversations', conv);
-    await DF.audit.log('ai.chat', { conversation_id: conv.id, citations: msg.citations.length, verified: r.verified, suspicious: !!r.suspicious });
+    await DF.audit.log('ai.chat', { conversation_id: conv.id, mode, provider: a.runtime, cloud: DF.aiPolicy.isCloud(), tools: (r.steps || []).length, withheld_by_policy: r.blocked || 0, citations: msg.citations.length, verified: r.verified, suspicious: !!r.suspicious });
     return { conversation_id: conv.id, message: msg, suspicious: !!r.suspicious };
   });
   route('POST', '/ai/summarize', { perm: 'ai.use', access: true, schema: { document_id: { type: 'uuid', required: true } } }, async (ctx) => {

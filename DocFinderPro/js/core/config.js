@@ -163,21 +163,33 @@
     // ---------- Local AI (FUTURE / optional) ----------
     ai: {
       enabled: false,
-      runtime: 'ollama',                  // 'ollama' | 'openai-compatible' (llama.cpp server)
+      runtime: 'ollama',                  // provider id from DF.AI_PROVIDERS (js/ai/runtime.js): local or cloud
       baseUrl: 'http://localhost:11434',
-      chatModel: 'qwen2.5:7b-instruct',   // must be benchmarked on the Master PC before production
+      chatModel: 'qwen2.5:7b-instruct',   // must be benchmarked before production
+      apiKey: '',                         // cloud providers only; stored centrally (shared config), never shown again in the UI
       embedModel: '',                     // e.g. a multilingual embedding model (future)
+      defaultMode: 'llm',                 // 'llm' = answer from retrieved passages, 'agent' = AI searches & reads with tools
+      allowAgent: true,                   // let users switch to AI Agent mode
+      agentMaxSteps: 6,                   // tool rounds per Agent question
+      maxTokens: 4096,
       timeoutSeconds: 120,
       maxQueue: 5,
       maxConcurrent: 1,
       healthCheckSeconds: 60,
       maxContextChunks: 6,
-      temperature: 0.2
+      temperature: 0.2,
+      // Cloud data policy: documents in these categories / sources are NEVER sent to a cloud provider
+      // (neither text nor file names). Categories in DF.AI_CLOUD_LOCKED cannot be removed.
+      cloudBlockedCategories: ['design_sheet'],
+      cloudBlockedSources: []
     },
 
     // ---------- External sources allowlist (future connectors) ----------
     external: { allowlist: [] }
   };
+
+  /** Categories that may never leave the company network, whatever the AI settings say. */
+  DF.AI_CLOUD_LOCKED = ['design_sheet'];
 
   /** Permission catalogue shown in Admin Panel → Roles & Permissions.
    *  '*' (everything) belongs to the built-in Administrator role only. */

@@ -58,10 +58,10 @@ Permission: `search`, `preview`, `download`, `ai.use`, `sources.view`, `indexing
 | GET | `/admin/audit` | audit.view | `action, user, from, to, limit` | |
 | GET | `/admin/health` | health.view | | features, storage, services, errors |
 | GET | `/admin/backup` · POST `/admin/restore` | admin | `backup` | |
-| GET | `/ai/status` | auth | | |
+| GET | `/ai/status` | auth | | status, provider, cloud, default_mode, allow_agent, cloud_blocked_categories (ไม่มี key) |
 | POST | `/ai/health-check` | health.view | | |
-| POST | `/ai/chat` | ai.use | `message, conversation_id?, document_ids?` | answer + citations (verified flag) |
-| POST | `/ai/summarize` | ai.use | `document_id` | |
+| POST | `/ai/chat` | ai.use | `message, conversation_id?, document_ids?, mode? (llm\|agent)` | answer + citations (verified flag), `mode`, `steps` (Agent), `blocked` (จำนวนเอกสารที่นโยบาย cloud กันไว้) · Agent ปิดโดย admin → 403 |
+| POST | `/ai/summarize` | ai.use | `document_id` | 403 ถ้าเอกสารถูกนโยบาย cloud กัน (เช่น Design Sheet) |
 | GET | `/ai/conversations[/{id}]` | ai.use (เจ้าของเท่านั้น) | | |
 
 ### ตัวอย่าง `filters`

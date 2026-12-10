@@ -1,4 +1,4 @@
-/* Admin Panel: Users, Access Policies, Settings, Local AI, Audit Log, Backup & Recovery */
+/* Admin Panel: Users, Access Policies, Settings, AI Assistant, Audit Log, Backup & Recovery */
 (function () {
   'use strict';
   const UI = DF.ui, esc = UI.esc, U = DF.util;
@@ -15,9 +15,9 @@
   };
 
   /** Generic settings form generated from the default config shape. */
-  function settingsForm(section, value) {
+  function settingsForm(section, value, keys) {
     const def = DF.DEFAULT_CONFIG[section];
-    return Object.keys(def).map(k => {
+    return (keys || Object.keys(def)).map(k => {
       const d = def[k], v = value[k];
       const id = `s-${section}-${k}`;
       const label = k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
@@ -225,20 +225,81 @@
 
     async ai(pane) {
       const s = await UI.call('GET', '/admin/settings'); if (!s) return;
-      const st = DF.ai.state();
-      pane.innerHTML = `<div class="row g-3"><div class="col-lg-7"><div class="df-card" data-sec="ai"><div class="df-card-header"><h6>Local AI (Phase 3 — optional)</h6><div class="ms-auto d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" data-test>Test connection</button><button class="btn btn-sm btn-primary" data-save>Save</button></div></div>
-          <div class="df-card-body"><div class="mb-2">${UI.statusDot(st.status)} <b>${esc(UI.statusLabel(st.status))}</b> <span class="fs-7 text-muted-2">${esc(st.message)}</span>${st.models.length ? `<div class="fs-8 text-muted-2">Models in runtime: ${st.models.map(esc).join(', ')}</div>` : ''}</div>
-          <div class="row g-2">${settingsForm('ai', s.ai)}</div></div></div></div>
-        <div class="col-lg-5"><div class="df-card"><div class="df-card-header"><h6>Before enabling</h6></div><div class="df-card-body fs-7">
-          <ol class="ps-3 mb-2"><li>Install Ollama (or llama.cpp server) on the Master PC — needs IT approval.</li>
-            <li>Allow the browser origin: set the Windows environment variable <code>OLLAMA_ORIGINS</code> (System Properties → Environment Variables) — e.g. <code>*</code> for file://, or the intranet URL.</li>
-            <li>Pull & benchmark candidate models (7B–8B quantized first, then 14B) — see docs/08-ai-readiness.md.</li>
-            <li>Check license, model card, Thai quality, context length and tool calling.</li>
-            <li>Set <b>chatModel</b> to the chosen model and enable.</li></ol>
-          <div class="alert alert-warning py-2 mb-0">AI is read-only: it only receives text from documents the user may access, must cite sources, and can never modify files. Search keeps working if AI is offline.</div>
-        </div></div></div></div>`;
+      const srcs = (await DF.api.get('/admin/sources')).data || [];
+      const a = s.ai, st = DF.ai.state();
+      const P = DF.AI_PROVIDERS, prov = (id) => P.find(x => x.id === id) || P[0];
+      const locked = DF.AI_CLOUD_LOCKED || [];
+      const cats = (s.classification.categories || []);
+      const ADV = ['timeoutSeconds', 'maxTokens', 'maxQueue', 'maxConcurrent', 'healthCheckSeconds', 'maxContextChunks', 'temperature'];
+      pane.innerHTML = `<div class="row g-3"><div class="col-lg-7"><div class="df-card" data-sec="ai"><div class="df-card-header"><h6>AI Assistant — LLM / Agent</h6><div class="ms-auto d-flex gap-2"><button class="btn btn-sm btn-outline-secondary" data-test>Test connection</button><button class="btn btn-sm btn-primary" data-save>Save</button></div></div>
+          <div class="df-card-body">
+            <div class="mb-3">${UI.statusDot(st.status)} <b>${esc(UI.statusLabel(st.status))}</b> <span class="fs-7 text-muted-2">${esc(st.message)}</span>${st.models.length ? `<div class="fs-8 text-muted-2 text-truncate" title="${esc(st.models.join(', '))}">Models for this ${DF.aiRuntime.isCloud(a.runtime) ? 'key' : 'runtime'}: ${st.models.slice(0, 12).map(esc).join(', ')}${st.models.length > 12 ? ` … (+${st.models.length - 12})` : ''}</div>` : ''}</div>
+            <div class="row g-2">
+              <div class="col-md-6"><div class="form-check form-switch mt-1"><input class="form-check-input" type="checkbox" id="ai-en" name="enabled" ${a.enabled ? 'checked' : ''}><label class="form-check-label" for="ai-en">Enable AI</label></div></div>
+              <div class="col-12"><label class="form-label fs-7" for="ai-prov">Provider</label><select class="form-select form-select-sm" id="ai-prov" name="runtime">
+                <optgroup label="Local — data stays on the company network">${P.filter(x => !x.cloud).map(x => `<option value="${x.id}" ${x.id === a.runtime ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</optgroup>
+                <optgroup label="Cloud — needs an API key, data leaves the network">${P.filter(x => x.cloud).map(x => `<option value="${x.id}" ${x.id === a.runtime ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</optgroup></select></div>
+              <div class="col-md-7"><label class="form-label fs-7" for="ai-url">Base URL</label><input class="form-control form-control-sm" id="ai-url" name="baseUrl" value="${esc(a.baseUrl)}"></div>
+              <div class="col-md-5"><label class="form-label fs-7" for="ai-model">Model</label><input class="form-control form-control-sm" id="ai-model" name="chatModel" list="ai-models" value="${esc(a.chatModel)}"><datalist id="ai-models">${st.models.map(m => `<option value="${esc(m)}">`).join('')}</datalist></div>
+              <div class="col-12" data-keyrow><label class="form-label fs-7" for="ai-key">API key <span class="text-muted-2" data-keyhint></span></label>
+                <div class="input-group input-group-sm"><input type="password" class="form-control" id="ai-key" name="apiKey" autocomplete="new-password" placeholder="${a.apiKeySet ? `Saved (${esc(a.apiKeyHint)}) — leave blank to keep it` : 'Paste the API key'}"><button type="button" class="btn btn-outline-secondary" data-showkey title="Show / hide"><i class="bi bi-eye"></i></button></div>
+                ${a.apiKeySet ? '<div class="form-check mt-1"><input class="form-check-input" type="checkbox" id="ai-keyclr" name="apiKeyClear"><label class="form-check-label fs-7" for="ai-keyclr">Remove the saved key</label></div>' : ''}
+                <div class="fs-8 text-muted-2 mt-1"><i class="bi bi-hdd-network"></i> Stored centrally with the other settings (Shared Workspace <code>config.json</code>), so every PC uses the same key. It is never shown again here and is left out of backups.</div></div>
+              <div class="col-12"><hr class="my-2"><div class="fw-semibold fs-7 mb-1">Modes</div></div>
+              <div class="col-md-6"><label class="form-label fs-7" for="ai-mode">Default mode</label><select class="form-select form-select-sm" id="ai-mode" name="defaultMode"><option value="llm" ${a.defaultMode === 'llm' ? 'selected' : ''}>AI LLM — answer from the best matching passages (1 call)</option><option value="agent" ${a.defaultMode === 'agent' ? 'selected' : ''}>AI Agent — AI searches & reads with tools (several calls)</option></select></div>
+              <div class="col-md-3"><div class="form-check form-switch mt-4"><input class="form-check-input" type="checkbox" id="ai-allow" name="allowAgent" ${a.allowAgent ? 'checked' : ''}><label class="form-check-label fs-7" for="ai-allow">Users may choose Agent</label></div></div>
+              <div class="col-md-3"><label class="form-label fs-7" for="ai-steps">Agent max rounds</label><input type="number" min="1" max="12" class="form-control form-control-sm" id="ai-steps" name="agentMaxSteps" value="${esc(a.agentMaxSteps)}"></div>
+              <div class="col-12"><hr class="my-2"><div class="fw-semibold fs-7 mb-1"><i class="bi bi-shield-lock text-danger"></i> Cloud data policy — never sent to a cloud provider</div><div class="fs-8 text-muted-2 mb-1">Applies only when a cloud provider is selected. Neither the text nor the file names of these documents reach the provider. Local providers are not restricted.</div>
+                <div class="d-flex flex-wrap gap-3" data-blockcats>${cats.map(c => `<div class="form-check"><input class="form-check-input" type="checkbox" id="ai-bc-${esc(c.id)}" value="${esc(c.id)}" ${locked.includes(c.id) || (a.cloudBlockedCategories || []).includes(c.id) ? 'checked' : ''} ${locked.includes(c.id) ? 'disabled' : ''}><label class="form-check-label fs-7" for="ai-bc-${esc(c.id)}">${esc(c.label)}${locked.includes(c.id) ? ' <i class="bi bi-lock-fill" title="Locked by company policy"></i>' : ''}</label></div>`).join('')}</div>
+                ${srcs.length ? `<div class="fs-8 text-muted-2 mt-2 mb-1">Whole sources:</div><div class="d-flex flex-wrap gap-3" data-blocksrc>${srcs.map(x => `<div class="form-check"><input class="form-check-input" type="checkbox" id="ai-bs-${esc(x.id)}" value="${esc(x.id)}" ${(a.cloudBlockedSources || []).includes(x.id) ? 'checked' : ''}><label class="form-check-label fs-7" for="ai-bs-${esc(x.id)}">${esc(x.name)}</label></div>`).join('')}</div>` : ''}</div>
+              <div class="col-12"><hr class="my-2"><a class="fs-7" data-bs-toggle="collapse" href="#ai-adv" role="button">Advanced <i class="bi bi-chevron-down"></i></a></div>
+              <div class="col-12 collapse" id="ai-adv"><div class="row g-2" data-adv>${settingsForm('ai', a, ADV)}</div></div>
+            </div></div></div></div>
+        <div class="col-lg-5"><div class="df-card mb-3"><div class="df-card-header"><h6>LLM or Agent?</h6></div><div class="df-card-body fs-7">
+            <p class="mb-2"><b>AI LLM</b> — DocFinder searches first, sends the best passages, the AI writes one answer. Fast, cheap, predictable. Works with every model.</p>
+            <p class="mb-0"><b>AI Agent</b> — the AI decides what to search and which documents to read (read-only tools), over several rounds, then answers. Better for "compare / find the latest / check across projects" questions; slower and uses more tokens. The model must support tool calling.</p></div></div>
+          <div class="df-card" data-help></div></div></div>`;
       const card = pane.querySelector('[data-sec]');
-      card.querySelector('[data-save]').onclick = async () => { let v; try { v = readForm(card); } catch (e) { UI.toast(e.message, 'warning'); return; } if (await UI.call('PUT', '/admin/settings/ai', { value: v })) { UI.toast('AI settings saved', 'success'); setTimeout(() => tabs.ai(pane), 1500); } };
+      const f = (n) => card.querySelector(`[name="${n}"]`);
+      const help = pane.querySelector('[data-help]');
+      const refresh = () => {
+        const p = prov(f('runtime').value);
+        card.querySelector('[data-keyrow]').classList.toggle('d-none', p.id === 'ollama');
+        card.querySelector('[data-keyhint]').textContent = p.cloud ? `(required${p.keyUrl ? ' — get one at ' + p.keyUrl : ''})` : '(optional, only if your local server asks for one)';
+        f('baseUrl').readOnly = p.cloud && !p.custom;
+        help.innerHTML = p.cloud ? `<div class="df-card-header"><h6><i class="bi bi-cloud-arrow-up text-warning"></i> Before using a cloud provider</h6></div><div class="df-card-body fs-7"><ol class="ps-3 mb-2">
+            <li>Get IT / management approval: questions and the matching document passages are sent to <b>${esc(p.label)}</b> over the internet.</li>
+            <li>Free tiers may use the data to improve the provider's models — read its terms; prefer a paid plan with no-training for company data.</li>
+            <li>Set a <b>spending limit</b> on the key at the provider. This app runs in the browser, so anyone who can open the shared settings (NAS folder or browser tools) could read the key — treat it as shared and rotate it if a PC is lost.</li>
+            <li>The browser calls the provider directly: the company proxy/firewall must allow <code>${esc((() => { try { return new URL(f('baseUrl').value || p.baseUrl).host; } catch (e) { return p.baseUrl; } })())}</code>.</li>
+            ${p.custom ? '<li><b>Other cloud</b>: also add the host to <code>connect-src</code> in the Content-Security-Policy line of <code>index.html</code> (the page blocks unknown hosts on purpose).</li>' : ''}
+            <li><b>Design Sheet</b> is locked and is never sent, whatever is ticked here.</li></ol></div>`
+          : `<div class="df-card-header"><h6>Before enabling local AI</h6></div><div class="df-card-body fs-7"><ol class="ps-3 mb-2"><li>Install Ollama (or llama.cpp server) on the Master PC — needs IT approval.</li>
+            <li>Allow the browser origin: set the Windows environment variable <code>OLLAMA_ORIGINS</code> (System Properties → Environment Variables) — e.g. <code>*</code> for file://, or the intranet URL.</li>
+            <li>Pull & benchmark candidate models (7B–8B quantized first, then 14B) — see docs/08-ai-readiness.md. For Agent mode pick a model with tool calling (e.g. Qwen 2.5).</li>
+            <li>Set the model and enable.</li></ol><div class="alert alert-success py-2 mb-0">Local: data never leaves the company network, so the cloud data policy does not apply.</div></div>`;
+      };
+      f('runtime').onchange = () => {
+        const p = prov(f('runtime').value);
+        // another provider: start from its own URL and suggested model (both can still be edited before saving)
+        f('baseUrl').value = p.baseUrl; f('chatModel').value = p.model;
+        card.querySelector('#ai-models').innerHTML = '';
+        refresh();
+      };
+      card.querySelector('[data-showkey]').onclick = () => { const i = f('apiKey'); i.type = i.type === 'password' ? 'text' : 'password'; };
+      refresh();
+      const read = () => {
+        const v = readForm(card.querySelector('[data-adv]'));
+        Object.assign(v, {
+          enabled: f('enabled').checked, runtime: f('runtime').value, baseUrl: f('baseUrl').value.trim(), chatModel: f('chatModel').value.trim(),
+          apiKey: f('apiKey').value.trim(), defaultMode: f('defaultMode').value, allowAgent: f('allowAgent').checked, agentMaxSteps: Number(f('agentMaxSteps').value),
+          cloudBlockedCategories: Array.from(card.querySelectorAll('[data-blockcats] input:checked')).map(i => i.value),
+          cloudBlockedSources: Array.from(card.querySelectorAll('[data-blocksrc] input:checked')).map(i => i.value)
+        });
+        if (f('apiKeyClear') && f('apiKeyClear').checked) v.apiKeyClear = true;
+        return v;
+      };
+      card.querySelector('[data-save]').onclick = async () => { let v; try { v = read(); } catch (e) { UI.toast(e.message, 'warning'); return; } if (await UI.call('PUT', '/admin/settings/ai', { value: v })) { UI.toast('AI settings saved', 'success'); setTimeout(() => tabs.ai(pane), 1500); } };
       card.querySelector('[data-test]').onclick = async () => { const r = await UI.call('POST', '/ai/health-check'); if (r) UI.toast(`${UI.statusLabel(r.status)}: ${r.message}`, r.status === 'online' ? 'success' : 'warning'); tabs.ai(pane); };
     },
 
@@ -282,7 +343,7 @@
   DF.pages.admin = {
     title: 'Admin Panel', perm: ['*'].concat(DF.ADMIN_PERMISSIONS),
     async render(el, p) {
-      const all = [['users', 'Users & Roles', 'bi-people', 'users.manage'], ['roles', 'Roles & Permissions', 'bi-person-lock', '*'], ['policies', 'Access Policies', 'bi-shield-lock', 'policies.manage'], ['settings', 'Settings', 'bi-sliders', 'settings.manage'], ['ai', 'Local AI', 'bi-cpu', 'settings.manage'], ['audit', 'Audit Log', 'bi-journal-text', 'audit.view'], ['backup', 'Backup & Recovery', 'bi-safe', 'backup.manage'], ['shared', 'Shared Workspace', 'bi-hdd-network', 'settings.manage']];
+      const all = [['users', 'Users & Roles', 'bi-people', 'users.manage'], ['roles', 'Roles & Permissions', 'bi-person-lock', '*'], ['policies', 'Access Policies', 'bi-shield-lock', 'policies.manage'], ['settings', 'Settings', 'bi-sliders', 'settings.manage'], ['ai', 'AI Assistant', 'bi-cpu', 'settings.manage'], ['audit', 'Audit Log', 'bi-journal-text', 'audit.view'], ['backup', 'Backup & Recovery', 'bi-safe', 'backup.manage'], ['shared', 'Shared Workspace', 'bi-hdd-network', 'settings.manage']];
       const allowed = all.filter(t => DF.authz.can(t[3]));
       if (!allowed.length) { el.innerHTML = UI.empty('bi-shield-lock', 'You do not have permission to view this page.'); return; }
       const tab = allowed.some(t => t[0] === p.tab) ? p.tab : allowed[0][0];

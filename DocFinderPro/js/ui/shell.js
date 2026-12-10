@@ -167,7 +167,7 @@
     const st = enabled ? s.status : 'disabled';
     const side = document.querySelector('[data-ai-side]'); const bar = document.querySelector('[data-ai-bar]');
     if (side) side.innerHTML = `${UI.statusDot(st)} ${esc(UI.statusLabel(st))}`;
-    if (bar) bar.innerHTML = st === 'online' ? `<i class="bi bi-check-circle-fill ok"></i> <b>LLM Agent Ready</b> · ${esc(s.message)}${s.queue ? ` · queue ${s.queue}` : ''}`
+    if (bar) bar.innerHTML = st === 'online' ? `<i class="bi bi-check-circle-fill ok"></i> <b>AI Ready</b> · ${esc(s.message)}${s.queue ? ` · queue ${s.queue}` : ''}`
       : `<i class="bi bi-cpu"></i> AI ${esc(UI.statusLabel(st))} — core search unaffected`;
   }
 

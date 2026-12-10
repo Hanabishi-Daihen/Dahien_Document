@@ -21,8 +21,14 @@
   }
 
   /** Retrieve permission-checked chunks for a question. */
-  async function retrieve(question, { documentIds = null, canAccess, maxChunks } = {}) {
+  async function retrieve(question, { documentIds = null, canAccess: userCan, maxChunks, onBlocked } = {}) {
     const limit = maxChunks || DF.settings.get().ai.maxContextChunks;
+    // the user's own permission AND the cloud data policy, both checked before any text enters a prompt
+    const canAccess = (d) => {
+      if (!userCan(d)) return false;
+      if (!DF.aiPolicy.allowDoc(d)) { if (onBlocked) onBlocked(d); return false; }
+      return true;
+    };
     let docs;
     if (documentIds) docs = documentIds.map(id => DF.search.getDoc(id)).filter(d => d && d.status === 'active' && canAccess(d));
     else docs = (await DF.search.search({ q: question, pageSize: 8, sort: 'relevance' }, canAccess)).items.map(i => i.doc);
@@ -65,17 +71,24 @@
     return { citations: valid, invalid, verified: noEvidence || (valid.length > 0 && invalid.length === 0) };
   }
 
+  /** Collects documents the cloud policy held back, so the answer can say so. */
+  function blockTracker() { const ids = new Set(); return { ids, on: (d) => ids.add(d.id) }; }
+  const blockedNote = (n) => n ? `\n\nℹ️ ${n} เอกสาร (เช่น Design Sheet) ไม่ถูกส่งให้ AI บนคลาวด์ตามนโยบายบริษัท — ${n} document(s) were withheld from the cloud AI by company policy.` : '';
+
   async function ask(question, opts) {
-    const sources = await retrieve(question, opts);
-    if (!sources.length) return { answer: NO_EVIDENCE, citations: [], verified: true, sources: [] };
+    const bt = blockTracker();
+    const sources = await retrieve(question, Object.assign({}, opts, { onBlocked: bt.on }));
+    if (!sources.length) return { answer: NO_EVIDENCE + blockedNote(bt.ids.size), citations: [], verified: true, sources: [], blocked: bt.ids.size };
     const r = await DF.ai.chat(buildMessages(question, sources, opts.history));
     const v = validateCitations(r.text, sources);
     let answer = r.text;
     if (!v.verified) answer += '\n\n⚠️ คำตอบนี้มีการอ้างอิงที่ตรวจสอบไม่ได้ โปรดตรวจสอบกับเอกสารต้นฉบับ';
-    return { answer, citations: v.citations, verified: v.verified, sources, usage: r.usage, suspicious: sources.some(s => s.suspicious) };
+    return { answer: answer + blockedNote(bt.ids.size), citations: v.citations, verified: v.verified, sources, usage: r.usage, suspicious: sources.some(s => s.suspicious), blocked: bt.ids.size };
   }
 
   async function summarize(docId, opts) {
+    const doc = DF.search.getDoc(docId);
+    if (doc && !DF.aiPolicy.allowDoc(doc)) throw Object.assign(new Error(DF.aiPolicy.reason(doc)), { status: 403 });
     const sources = await retrieve('', Object.assign({}, opts, { documentIds: [docId], maxChunks: 8 }));
     if (!sources.length) return { answer: NO_EVIDENCE, citations: [], verified: true, sources: [] };
     const q = 'สรุปสาระสำคัญของเอกสารนี้เป็นภาษาไทยแบบหัวข้อ (bullet points) พร้อมอ้างอิง [S#] — Summarize the key points of this document.';
@@ -84,5 +97,5 @@
     return { answer: r.text, citations: v.citations, verified: v.verified, sources, usage: r.usage };
   }
 
-  DF.rag = { retrieve, ask, summarize, buildMessages, validateCitations, NO_EVIDENCE };
+  DF.rag = { retrieve, ask, summarize, buildMessages, validateCitations, sanitize, NO_EVIDENCE, INJECTION, blockedNote };
 })();

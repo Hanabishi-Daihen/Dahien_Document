@@ -554,6 +554,152 @@ os.remove(os.path.join(root,'HR/Salary/Salary_2025.csv'))`]);
   await page.keyboard.press('Escape'); await page.waitForTimeout(500);
   check('preview closes cleanly', await page.locator('.modal').count() === 0);
 
+  console.log('20. AI providers (any vendor), LLM / Agent modes, central API key, cloud data policy');
+  const errBefore = errors.length;
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
+  const sent = [];        // every request body that reached a (mock) provider
+  const dsNames = ['Cable_Schedule_PP0984B', 'Rating_Calculation', 'Interconnection list', 'Transformer rating calculation'];
+  const leaked = () => sent.filter(b => dsNames.some(n => b.includes(n)));
+  const lastToolOut = (t) => { if (!t) return null; try { return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch (e) { return null; } };
+  /** Scripted agent: search → read first result → answer citing S1. `turn(body)` reports which step we are on. */
+  const agentStep = (lastText, toolCount) => {
+    if (toolCount === 0) return { tool: 'search_documents', args: { query: 'control wiring' } };
+    const out = lastToolOut(lastText);
+    if (out && out.results) return out.results.length ? { tool: 'read_document', args: { document_id: out.results[0].id, focus: 'wiring' } } : { text: 'nothing' };
+    return { text: 'Control wiring is described in the guide [S1].' };
+  };
+  // ---- OpenAI-compatible (covers OpenAI, Groq, OpenRouter, Mistral, custom) ----
+  await page.route('https://api.openai.com/**', async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const auth = req.headers()['authorization'];
+    if (auth !== 'Bearer sk-test-openai-1234') return route.fulfill({ status: 401, headers: cors, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Incorrect API key' } }) });
+    if (req.url().endsWith('/models')) return route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ data: [{ id: 'gpt-test' }] }) });
+    const b = req.postData(); sent.push(b); const body = JSON.parse(b);
+    if (!body.tools) return route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: 'LLM answer [S1]' }, finish_reason: 'stop' }] }) });
+    const tm = body.messages.filter(m => m.role === 'tool');
+    const st = agentStep(tm.length ? tm[tm.length - 1].content : '', tm.length);
+    const msg = st.tool ? { content: null, tool_calls: [{ id: 'c' + body.messages.length, type: 'function', function: { name: st.tool, arguments: JSON.stringify(st.args) } }] } : { content: st.text };
+    return route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: msg, finish_reason: st.tool ? 'tool_calls' : 'stop' }] }) });
+  });
+  // a settings save replaces the whole section, so keep the last saved values and change only what each step names
+  let cur20 = {};
+  const aiSet = async (v) => { const next = Object.assign({}, cur20, v); const r = await api('PUT', '/admin/settings/ai', { value: next }); if (r.ok) cur20 = Object.assign(next, { apiKey: '' }); return r; };
+  let r20 = await aiSet({ enabled: true, runtime: 'openai', baseUrl: 'http://api.openai.com/v1', chatModel: 'gpt-test' });
+  check('cloud provider must use https', !r20.ok && /https/.test(r20.error), r20);
+  r20 = await aiSet({ enabled: true, runtime: 'openai', baseUrl: 'https://evil.example.com/v1', chatModel: 'gpt-test' });
+  check('a named provider is pinned to its own host', !r20.ok && /api\.openai\.com/.test(r20.error), r20);
+  r20 = await aiSet({ cloudBlockedCategories: [] });
+  check('Design Sheet cannot be removed from the cloud block list', !r20.ok && /design_sheet.*locked/i.test(r20.error), r20);
+  r20 = await aiSet({ enabled: true, runtime: 'openai', baseUrl: 'https://api.openai.com/v1', chatModel: 'gpt-test', apiKey: 'sk-wrong' });
+  let h20 = await page.evaluate(() => DF.ai.healthCheck());
+  check('a rejected key is reported clearly', h20.status === 'offline' && /401.*API key/i.test(h20.message), h20.message);
+  r20 = await aiSet({ apiKey: 'sk-test-openai-1234' });
+  check('saving returns the key masked, never the key', r20.ok && r20.data.apiKey === '' && r20.data.apiKeySet && r20.data.apiKeyHint === '…1234', r20.data);
+  const g20 = await api('GET', '/admin/settings');
+  check('GET settings never returns the API key', g20.data.ai.apiKey === '' && g20.data.ai.apiKeySet === true && !JSON.stringify(g20.data).includes('sk-test-openai-1234'));
+  await aiSet({ chatModel: 'gpt-test', apiKey: '' });
+  check('saving with a blank key field keeps the stored key', await page.evaluate(() => DF.settings.get().ai.apiKey) === 'sk-test-openai-1234');
+  const bk = await api('GET', '/admin/backup');
+  check('backups leave the API key out', bk.ok && !JSON.stringify(bk.data).includes('sk-test-openai-1234'));
+  const audit20 = await page.evaluate(async () => (await DF.db.getAll('audit_logs')).filter(a => a.action === 'settings.update' && a.detail.api_key === 'set').length);
+  check('setting the key is audited (without the key)', audit20 >= 1);
+  h20 = await page.evaluate(() => DF.ai.healthCheck());
+  check('OpenAI-compatible provider online with the key', h20.status === 'online', h20.message);
+  let c20 = await api('POST', '/ai/chat', { message: 'control wiring?', mode: 'llm' });
+  check('LLM mode answers through the cloud provider with citations', c20.ok && c20.data.message.mode === 'llm' && c20.data.message.citations.length === 1, c20);
+  c20 = await api('POST', '/ai/chat', { message: 'How is control wiring done?', mode: 'agent' });
+  check('Agent mode: search → read → cited answer', c20.ok && c20.data.message.mode === 'agent' && c20.data.message.steps.map(s => s.tool).join(',') === 'search_documents,read_document' && c20.data.message.verified && c20.data.message.citations.length === 1, c20.data && c20.data.message);
+  // the agent searches for something that only Design Sheet files contain
+  sent.length = 0;
+  const dsDoc = (await search('', { categories: ['design_sheet'] })).items[0];
+  c20 = await api('POST', '/ai/chat', { message: 'Interconnection cable schedule PP0984B', mode: 'llm' });
+  check('LLM mode never sends Design Sheet text or names to a cloud provider', c20.ok && leaked().length === 0 && c20.data.message.blocked >= 1 && /cloud AI by company policy/.test(c20.data.message.content), [leaked().length, c20.data && c20.data.message]);
+  c20 = await api('POST', '/ai/chat', { message: 'Interconnection cable schedule', mode: 'agent', document_ids: [dsDoc.id] });
+  check('Agent mode cannot read a Design Sheet file on a cloud provider', c20.ok && leaked().length === 0, leaked());
+  const sum20 = await api('POST', '/ai/summarize', { document_id: dsDoc.id });
+  check('summarizing a Design Sheet on a cloud provider is refused', !sum20.ok && sum20.status === 403 && /Design Sheet/.test(sum20.error), sum20);
+  // even if an admin deletes the Design Sheet category, files in its folder stay blocked
+  const pathBlocked = await page.evaluate((id) => { const d = Object.assign({}, DF.search.getDoc(id), { doc_category: null, doc_categories: [] }); return !DF.aiPolicy.allowDoc(d); }, dsDoc.id);
+  check('a file inside "B_FUNDAMENTAL DESIGN SHEET" stays blocked without its category', pathBlocked);
+  check('mode switch rejects Agent when the admin turns it off', await (async () => { await aiSet({ allowAgent: false }); const x = await api('POST', '/ai/chat', { message: 'x', mode: 'agent' }); await aiSet({ allowAgent: true }); return !x.ok && x.status === 403; })());
+  // ---- UI ----
+  await page.goto(base + '#/admin?tab=ai'); await page.waitForSelector('#ai-prov');
+  check('admin AI tab lists local and cloud providers', await page.locator('#ai-prov option').count() >= 8 && await page.locator('#ai-prov optgroup').count() === 2);
+  check('the saved key shows only as a hint', /Saved \(…1234\)/.test(await page.getAttribute('#ai-key', 'placeholder')) && await page.inputValue('#ai-key') === '');
+  check('Design Sheet is locked in the cloud policy', await page.isChecked('#ai-bc-design_sheet') && await page.isDisabled('#ai-bc-design_sheet'));
+  await page.selectOption('#ai-prov', 'anthropic');
+  check('choosing a provider fills its URL and model', await page.inputValue('#ai-url') === 'https://api.anthropic.com' && await page.inputValue('#ai-model') === 'claude-opus-5-5');
+  await shot('ai-settings-cloud');
+  await page.goto(base + '#/ai'); await page.waitForSelector('[data-modes]');
+  check('chat shows the LLM / Agent switch and the cloud note', await page.locator('[data-modes] input').count() === 2 && /Design Sheet/.test(await page.textContent('[data-cloudnote]')));
+  await page.click('[data-modes] label:has-text("Agent")');
+  await page.fill('[data-ask] input', 'How is control wiring done?'); await page.click('[data-ask] button');
+  await page.waitForSelector('.df-msg.assistant details');
+  check('Agent answer shows its steps and citations', /Agent steps \(2\)/.test(await page.textContent('.df-msg.assistant:last-child')) && await page.locator('.df-msg.assistant:last-child .cite').count() === 1);
+  await page.click('.df-msg.assistant:last-child details summary'); await shot('ai-agent-chat');
+  await page.goto(base + `#/document/${dsDoc.id}?tab=ai`); await page.waitForSelector('.alert-warning');
+  check('Design Sheet document page explains AI is blocked', /never sent to a cloud AI provider/.test(await page.textContent('.alert-warning')));
+
+  // ---- Anthropic (Claude) wire format ----
+  const antSeen = [];
+  await page.route('https://api.anthropic.com/**', async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const hd = req.headers(); antSeen.push(hd);
+    if (req.url().endsWith('/v1/models')) return route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ data: [{ id: 'claude-opus-5-5' }] }) });
+    const b = req.postData(); sent.push(b); const body = JSON.parse(b);
+    const results = body.messages.filter(m => Array.isArray(m.content) && m.content.some(x => x.type === 'tool_result'));
+    const lastRes = results.length ? results[results.length - 1].content.filter(x => x.type === 'tool_result').pop().content : '';
+    const st = agentStep(lastRes, results.length);
+    const content = st.tool ? [{ type: 'text', text: 'Looking.' }, { type: 'tool_use', id: 'tu' + results.length, name: st.tool, input: st.args }] : [{ type: 'text', text: st.text }];
+    return route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ content, stop_reason: st.tool ? 'tool_use' : 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } }) });
+  });
+  await aiSet({ runtime: 'anthropic', baseUrl: 'https://api.anthropic.com', chatModel: 'claude-opus-5-5', apiKey: 'sk-ant-test-9999' });
+  h20 = await page.evaluate(() => DF.ai.healthCheck());
+  c20 = await api('POST', '/ai/chat', { message: 'How is control wiring done?', mode: 'agent' });
+  const antBody = JSON.parse(sent[sent.length - 1]);
+  check('Anthropic: online, key + version + browser-access headers sent', h20.status === 'online' && antSeen.every(x => x['x-api-key'] === 'sk-ant-test-9999' && x['anthropic-version'] && x['anthropic-dangerous-direct-browser-access'] === 'true'), [h20.message, antSeen[0]]);
+  check('Anthropic: system prompt top-level, tool_use / tool_result round-trip, no temperature', c20.ok && c20.data.message.citations.length === 1 && typeof antBody.system === 'string' && !('temperature' in antBody) && antBody.messages.some(m => Array.isArray(m.content) && m.content.some(x => x.type === 'tool_use')) && antBody.tools[0].input_schema, c20.data && c20.data.message);
+
+  // ---- Google Gemini wire format ----
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (req.headers()['x-goog-api-key'] !== 'AIza-test') return route.fulfill({ status: 403, headers: cors, contentType: 'application/json', body: '{"error":{"message":"API key not valid"}}' });
+    if (req.method() === 'GET') return route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ models: [{ name: 'models/gemini-test' }] }) });
+    const b = req.postData(); sent.push(b); const body = JSON.parse(b);
+    const fr = body.contents.filter(c => c.parts.some(p => p.functionResponse));
+    const st = agentStep(fr.length ? fr[fr.length - 1].parts.filter(p => p.functionResponse).pop().functionResponse.response.result : '', fr.length);
+    const parts = st.tool ? [{ functionCall: { name: st.tool, args: st.args } }] : [{ text: st.text }];
+    return route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP' }] }) });
+  });
+  await aiSet({ runtime: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', chatModel: 'gemini-test', apiKey: 'AIza-test' });
+  h20 = await page.evaluate(() => DF.ai.healthCheck());
+  c20 = await api('POST', '/ai/chat', { message: 'How is control wiring done?', mode: 'agent' });
+  check('Gemini: functionCall / functionResponse round-trip with citations', h20.status === 'online' && c20.ok && c20.data.message.citations.length === 1 && c20.data.message.steps.length === 2, [h20.message, c20.data && c20.data.message]);
+
+  // ---- local provider: data policy does not apply ----
+  await page.route('http://localhost:11434/**', async (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (req.url().endsWith('/api/tags')) return route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ models: [{ name: 'qwen2.5:7b-instruct' }] }) });
+    sent.push(req.postData());
+    return route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ message: { content: 'Local answer [S1]' }, done: true }) });
+  });
+  await aiSet({ runtime: 'ollama', baseUrl: 'http://localhost:11434', chatModel: 'qwen2.5:7b-instruct' });
+  await page.evaluate(() => DF.ai.healthCheck());
+  sent.length = 0;
+  c20 = await api('POST', '/ai/chat', { message: 'Interconnection cable schedule PP0984B', mode: 'llm' });
+  check('a local provider may read Design Sheet (data stays in the company)', c20.ok && leaked().length >= 1 && !c20.data.message.blocked, c20.data && c20.data.message);
+  r20 = await aiSet({ runtime: 'ollama', baseUrl: 'https://api.openai.com' });
+  check('a local provider must point at the internal network', !r20.ok, r20);
+  await api('DELETE', '/admin/settings/ai'); await page.evaluate(() => DF.ai.healthCheck());
+  await page.unroute('https://api.openai.com/**'); await page.unroute('https://api.anthropic.com/**'); await page.unroute('https://generativelanguage.googleapis.com/**'); await page.unroute('http://localhost:11434/**');
+  // the deliberate 401/403 answers above log "Failed to load resource" in the console; they are expected
+  for (let i = errors.length - 1; i >= errBefore; i--) if (/status of 40[13]/.test(errors[i])) errors.splice(i, 1);
+
+
   check('no uncaught page errors', errors.filter(e => !/favicon|ERR_FILE_NOT_FOUND|localhost:9|ERR_UNSAFE_PORT/.test(e)).length === 0, errors);
   await browser.close();
   console.log(`\n${passed} passed, ${failed} failed`);

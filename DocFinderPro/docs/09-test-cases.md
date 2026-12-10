@@ -123,3 +123,11 @@ node tests/e2e.test.js
 | 18.1 | Files under `B_FUNDAMENTAL DESIGN SHEET` (any depth), incl. "Cable_Schedule…" | Category = Design Sheet (folder rule beats name keywords) |
 | 18.2 | Filter / facet / `cat:design_sheet` | Only those files; facet count correct |
 | 18.3 | Saved categories from before this version | Design Sheet added on upgrade; deleting it in Settings sticks |
+
+## 20. AI providers, LLM / Agent, central key, cloud policy (automated, §20)
+Mock ของ OpenAI-compatible, Anthropic, Gemini และ Ollama (Playwright route) ตรวจรูปแบบ request/response จริงของแต่ละเจ้า
+* Validation: cloud ต้อง https, host ตรงกับผู้ให้บริการ, ลบ Design Sheet ออกจาก block list ไม่ได้, local ต้องเป็น host ภายใน
+* Key: ตอบกลับแบบ mask, GET ไม่มี key, ช่องว่าง = ใช้ key เดิม, backup ไม่มี key, audit, key ผิด → ข้อความ 401 ชัดเจน
+* LLM และ Agent (search → read → ตอบพร้อม citation) ผ่านทั้ง 3 เจ้า cloud; Agent ปิดโดย admin → 403
+* Design Sheet: ไม่มีชื่อ/เนื้อหาใน request ใด ๆ ที่ส่งไป cloud (LLM, Agent, Summarize 403), หน้าเอกสารแจ้งเหตุผล, กันด้วยชื่อโฟลเดอร์แม้ไม่มี category · local provider อ่านได้ตามปกติ
+* UI: แท็บ AI Assistant (provider แบ่ง local/cloud, key hint, Design Sheet ล็อก), สวิตช์ LLM/Agent และขั้นตอน Agent ในแชท
