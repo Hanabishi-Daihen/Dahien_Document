@@ -51,13 +51,76 @@
     }
   }
 
-  async function resolveFile(dir, relPath) {
-    const parts = U.safeRelPath(relPath).split('/');
+  /** Path of an indexed file relative to the folder THIS PC picked. Other PCs may pick the share one or more
+   *  levels above/below the indexing PC's folder; `row.prefix` / `row.strip` (set by align) bridge the difference. */
+  function mapPath(row, relPath) {
+    let parts = U.safeRelPath(relPath).split('/');
+    if (row && row.strip) parts = parts.slice(row.strip);
+    if (row && row.prefix) parts = row.prefix.split('/').concat(parts);
+    return parts;
+  }
+  async function resolveParts(dir, parts) {
     let cur = dir;
     for (let i = 0; i < parts.length - 1; i++) cur = await cur.getDirectoryHandle(parts[i]);
-    const fh = await cur.getFileHandle(parts[parts.length - 1]);
-    return fh.getFile();
+    return cur.getFileHandle(parts[parts.length - 1]);
   }
+  async function resolveFile(dir, relPath, row) { return (await resolveParts(dir, mapPath(row, relPath))).getFile(); }
+  const exists = (dir, parts) => resolveParts(dir, parts).then(() => true, () => false);
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('timeout'), { name: 'TimeoutError' })), ms))]);
+  async function rootReachable(h) { try { await withTimeout(h.entries().next(), 8000); return true; } catch (e) { return false; } }
+
+  /** Indexed paths of this source used to check that a picked folder is the right one. */
+  function samplePaths(source, n = 12) {
+    const out = [];
+    for (const d of DF.search.allDocs()) { if (d.source_id === source.id && d.status === 'active') { out.push(d.path); if (out.length >= n) break; } }
+    return out;
+  }
+  async function hits(dir, paths, row) { let n = 0; for (const p of paths) if (await exists(dir, mapPath(row, p))) n++; return n; }
+
+  /** Work out how the folder picked on this PC relates to the indexed paths. Returns {prefix, strip} or null. */
+  async function align(h, source) {
+    const paths = samplePaths(source);
+    if (!paths.length) return { prefix: '', strip: 0 };           // nothing indexed yet: any folder is fine
+    const need = Math.max(1, Math.ceil(paths.length / 3));
+    if (await hits(h, paths, null) >= need) return { prefix: '', strip: 0 };
+    // picked a folder INSIDE the indexed root: its name appears in the indexed paths
+    for (const p of paths) {
+      const segs = p.split('/'); const i = segs.slice(0, -1).findIndex(s => s.toLowerCase() === h.name.toLowerCase());
+      if (i >= 0 && await hits(h, paths, { strip: i + 1 }) >= 1) return { prefix: '', strip: i + 1 };
+    }
+    // picked a folder ABOVE the indexed root: look for it a few levels down (by name first, then by content)
+    const firsts = new Set(paths.map(p => p.split('/')[0].toLowerCase()));
+    const want = (source.root_name || '').toLowerCase();
+    let level = [{ dir: h, path: '' }];
+    for (let depth = 1; depth <= 4 && level.length; depth++) {
+      const next = [];
+      for (const { dir, path } of level) {
+        let n = 0;
+        try {
+          for await (const [name, child] of dir.entries()) {
+            if (child.kind !== 'directory' || excluded(name, true)) continue;
+            if (++n > 400) break;
+            const sub = path ? path + '/' + name : name;
+            if ((want && name.toLowerCase() === want) || firsts.size) {
+              if ((want && name.toLowerCase() === want) || await childHasAny(child, firsts)) {
+                if (await hits(h, paths, { prefix: sub }) >= need) return { prefix: sub, strip: 0 };
+              }
+            }
+            if (next.length < 3000) next.push({ dir: child, path: sub });
+          }
+        } catch (e) { /* unreadable folder: skip */ }
+      }
+      level = next;
+    }
+    return null;
+  }
+  async function childHasAny(dir, names) {
+    try { for await (const [name] of dir.entries()) if (names.has(name.toLowerCase())) return true; } catch (e) { /* ignore */ }
+    return false;
+  }
+
+  const accessError = (code, message, source) => Object.assign(new Error(message), { code, access: { code, message, source: { id: source.id, name: source.name, location: source.location || '', root_name: source.root_name || '' } } });
+  const where = (s) => s.location || (s.root_name ? `the folder "${s.root_name}"` : `the folder of "${s.name}"`);
 
   const base = {
     mode: () => 'full',
@@ -67,21 +130,31 @@
       if (!h) return { state: 'not_configured', message: 'No folder selected' };
       const p = await h.queryPermission({ mode: 'read' });
       if (p === 'granted') {
-        try { await h.entries().next(); return { state: 'online', message: 'Connected' }; }
-        catch (e) { return { state: 'offline', message: 'Folder unreachable: ' + e.message }; }
+        if (await rootReachable(h)) return { state: 'online', message: 'Connected' };
+        return { state: 'offline', code: 'needs_login', message: `Cannot reach ${where(source)}. If the server asks for a user name and password, sign in to it in Windows File Explorer first (tick "Remember my credentials"), then click Retry.` };
       }
       return { state: 'needs_permission', message: 'Click "Connect" to grant read access for this session' };
     },
-    async requestAccess(source, { pick = false } = {}) {
+    /** verify=true (PCs that only open files): the picked folder must contain this source's indexed files;
+     *  it may be the share root or a folder above/below the indexing PC's folder (aligned automatically). */
+    async requestAccess(source, { pick = false, verify = false } = {}) {
       if (!fsSupported) throw new Error('Folder access is not supported by this browser');
-      let h = pick ? null : await getHandle(source);
-      if (!h) {
-        h = await window.showDirectoryPicker({ id: 'df-' + source.id.slice(0, 8), mode: 'read' });
-        await DF.db.put('source_handles', { source_id: source.id, handle: h, folder_name: h.name });
-      }
+      let row = pick ? null : await DF.db.get('source_handles', source.id);
+      let h = row ? row.handle : null; const picked = !h;
+      if (!h) h = await window.showDirectoryPicker({ id: 'df-' + source.id.slice(0, 8), mode: 'read' });
       const p = await h.requestPermission({ mode: 'read' });
       if (p !== 'granted') throw new Error('Read permission was not granted');
-      return h.name;
+      if (picked || (verify && row && row.verified !== true)) {
+        let al = { prefix: '', strip: 0 };
+        if (verify) {
+          if (!(await rootReachable(h))) throw accessError('needs_login', `Windows cannot open "${h.name}". If the server asks for a user name and password, sign in to it in File Explorer first.`, source);
+          al = await align(h, source);
+          if (!al) throw accessError('wrong_folder', `The folder "${h.name}" does not contain the files of "${source.name}". Choose ${source.root_name ? `the folder "${source.root_name}"` : 'the same folder as the indexing PC'}${source.location ? ` (${source.location})` : ''} or the share above it.`, source);
+        }
+        row = { source_id: source.id, handle: h, folder_name: h.name, prefix: al.prefix, strip: al.strip, verified: verify };
+        await DF.db.put('source_handles', row);
+      }
+      return h.name + (row.prefix ? ' → ' + row.prefix : '');
     },
     async *list(source, ctx = {}) {
       const h = await getHandle(source);
@@ -90,14 +163,21 @@
       yield* walk(h, '', 0, ctx);
     },
     async getFile(source, doc) {
-      const h = await getHandle(source);
-      const needs = (m) => Object.assign(new Error(m), { code: 'needs_connect' });
-      if (!h) throw needs(`This PC has not been given access to the folder of "${source.name}" yet`);
+      const row = await DF.db.get('source_handles', source.id); const h = row && row.handle;
+      if (!h) throw accessError('needs_connect', `This PC has not been given access to ${where(source)} yet.`, source);
       if ((await h.queryPermission({ mode: 'read' })) !== 'granted') {
         const p = await h.requestPermission({ mode: 'read' }).catch(() => 'prompt');
-        if (p !== 'granted') throw needs(`Read permission for "${source.name}" has not been granted on this PC`);
+        if (p !== 'granted') throw accessError('needs_connect', `Read permission for "${source.name}" has not been granted on this PC yet.`, source);
       }
-      return resolveFile(h, doc.path);
+      try { return await resolveFile(h, doc.path, row); }
+      catch (e) {
+        if (!(await rootReachable(h))) throw accessError('needs_login', `Cannot reach ${where(source)}. The server may need your Windows user name and password, or the network is down.`, source);
+        const parts = mapPath(row, doc.path);
+        if (parts.length > 1 && !(await h.getDirectoryHandle(parts[0]).then(() => true, () => false))) {
+          throw accessError('wrong_folder', `The folder chosen on this PC ("${h.name}") does not match the indexed folder of "${source.name}". Choose the folder again.`, source);
+        }
+        throw accessError('not_found', `"${doc.name}" was not found at its indexed location — it may have been moved, renamed or deleted since the last sync.`, source);
+      }
     }
   };
 

@@ -78,13 +78,12 @@
           };
         },
         preview: async () => {
-          if (!d.can_preview) { pane.innerHTML = UI.empty('bi-shield-lock', 'Your role does not allow previewing documents.'); return; }
+          if (!d.can_preview) { pane.innerHTML = UI.roleBlocked('preview'); return; }
           pane.innerHTML = '<div class="text-center p-5"><div class="spinner-border text-primary"></div></div>';
           const p = await UI.call('GET', `/documents/${d.id}/preview`);
           UI.renderPreview(pane, p);
           if (pane._revoke) { const url = pane._revoke; pane._revoke = null; DF.shell.onLeave(() => URL.revokeObjectURL(url)); }
-          const cb = pane.querySelector('[data-connect-src]');
-          if (cb) cb.onclick = async () => { if (await UI.call('POST', `/admin/sources/${cb.dataset.connectSrc}/connect`, {})) { UI.toast('Folder connected on this PC', 'success'); panes.preview(); } };
+          UI.bindAccessHelp(pane, p && p.access, () => panes.preview());
         },
         revisions: async () => {
           const r = await UI.call('GET', `/documents/${d.id}/versions`); if (!r) return;

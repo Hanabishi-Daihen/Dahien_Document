@@ -175,11 +175,13 @@
                 <div class="col-6"><span class="text-muted-2">Last sync:</span> ${s.last_sync_at ? U.timeAgo(s.last_sync_at) : 'never'}</div><div class="col-6"><span class="text-muted-2">Access:</span> ${(s.allowed_roles || []).length || (s.allowed_users || []).length ? esc([...(s.allowed_roles || []), ...(s.allowed_users || []).map(() => 'user')].join(', ')) : 'All users'}</div></div>
               <div class="mb-1"><span class="text-muted-2">Index scope:</span> ${esc(scopeSummary(s))}${s.analysis ? ` <span class="text-muted-2">· analysed: ${s.analysis.files.toLocaleString()} files, ${gb(s.analysis.bytes)}</span>` : ''}</div>
               <div class="text-muted-2">${esc(s.status.message)}</div>
+              ${s.root_name && ['local', 'network'].includes(s.type) ? `<div class="fs-8 text-muted-2 mt-1"><i class="bi bi-folder2"></i> Folder indexed: <b>${esc(s.root_name)}</b>${s.folder_name && s.folder_name !== s.root_name ? ` · chosen on this PC: <b>${esc(s.folder_name)}</b>` : ''}</div>` : ''}
+              ${s.status.code === 'needs_login' ? `<button class="btn btn-sm btn-outline-warning mt-2" data-login-help="${esc(s.id)}"><i class="bi bi-key"></i> Server sign-in help</button>` : ''}
               ${s.last_error ? `<div class="text-danger mt-1"><i class="bi bi-exclamation-triangle"></i> ${esc(s.last_error)}</div>` : ''}
               <div class="d-flex flex-wrap gap-2 mt-3">
                 ${canRun && s.type === 'upload' ? `<label class="btn btn-sm btn-outline-primary mb-0"><i class="bi bi-folder2-open"></i> Select folder<input type="file" webkitdirectory multiple hidden data-snap="${esc(s.id)}"></label>` : ''}
                 ${canConnect && s.type !== 'upload' && s.status.state !== 'online' && s.status.state !== 'disabled' ? `<button class="btn btn-sm btn-primary" data-connect="${esc(s.id)}"><i class="bi bi-plug"></i> Connect</button>` : ''}
-                ${canRun && ['local', 'network'].includes(s.type) ? `<button class="btn btn-sm btn-outline-secondary" data-pick="${esc(s.id)}"><i class="bi bi-folder2-open"></i> Change folder</button>` : ''}
+                ${canConnect && ['local', 'network'].includes(s.type) ? `<button class="btn btn-sm btn-outline-secondary" data-pick="${esc(s.id)}"><i class="bi bi-folder2-open"></i> Change folder</button>` : ''}
                 ${canRun ? `<button class="btn btn-sm btn-outline-primary" data-sync="${esc(s.id)}" ${s.status.state === 'online' ? '' : 'disabled'}><i class="bi bi-arrow-repeat"></i> Sync now</button>` : ''}
                 ${isAdmin ? `<button class="btn btn-sm btn-outline-secondary" data-scope="${esc(s.id)}"><i class="bi bi-funnel"></i> Scope &amp; analysis</button>
                 <button class="btn btn-sm btn-outline-secondary" data-access="${esc(s.id)}"><i class="bi bi-shield-lock"></i> Access</button>
@@ -195,8 +197,9 @@
       const users = DF.authz.can('users.manage') ? (await UI.call('GET', '/admin/users')) || [] : [];
       const find = (id) => sources.find(s => s.id === id);
       el.querySelectorAll('[data-add],[data-add2]').forEach(b => b.onclick = () => addModal(connectors));
-      el.querySelectorAll('[data-connect]').forEach(b => b.onclick = async () => { const r = await UI.call('POST', `/admin/sources/${b.dataset.connect}/connect`, {}); if (r) { UI.toast('Connected: ' + r.connected, 'success'); DF.shell.reload(); } });
-      el.querySelectorAll('[data-pick]').forEach(b => b.onclick = async () => { const r = await UI.call('POST', `/admin/sources/${b.dataset.pick}/connect`, { pick: true }); if (r) { UI.toast('Folder set: ' + r.connected, 'success'); DF.shell.reload(); } });
+      el.querySelectorAll('[data-connect]').forEach(b => b.onclick = async () => { const r = await UI.call('POST', `/admin/sources/${b.dataset.connect}/connect`, {}, { onAccessFixed: () => DF.shell.reload() }); if (r) { UI.toast('Connected: ' + r.connected, 'success'); DF.shell.reload(); } });
+      el.querySelectorAll('[data-login-help]').forEach(b => b.onclick = () => { const s = find(b.dataset.loginHelp); UI.accessModal({ code: 'needs_login', message: s.status.message, source: { id: s.id, name: s.name, location: s.location || '', root_name: s.root_name || '' } }, () => DF.shell.reload()); });
+      el.querySelectorAll('[data-pick]').forEach(b => b.onclick = async () => { const r = await UI.call('POST', `/admin/sources/${b.dataset.pick}/connect`, { pick: true }, { onAccessFixed: () => DF.shell.reload() }); if (r) { UI.toast('Folder set: ' + r.connected, 'success'); DF.shell.reload(); } });
       el.querySelectorAll('[data-sync]').forEach(b => b.onclick = async () => { if (await UI.call('POST', `/admin/sources/${b.dataset.sync}/sync`)) { UI.toast('Indexing queued — see Indexing Monitor', 'success'); } });
       el.querySelectorAll('[data-snap]').forEach(i => i.onchange = async () => { const r = await UI.call('POST', `/admin/sources/${i.dataset.snap}/snapshot`, { files: Array.from(i.files) }); if (r) { UI.toast(`${r.files} files loaded — indexing…`, 'success'); await UI.call('POST', `/admin/sources/${i.dataset.snap}/sync`); DF.shell.reload(); } });
       el.querySelectorAll('[data-access]').forEach(b => b.onclick = () => accessModal(find(b.dataset.access), users));

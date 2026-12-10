@@ -136,3 +136,14 @@ Administrator กำหนดสิทธิ์ของแต่ละ Role ไ
 * **Reset filters** — แสดงเมื่อมีการเลือกตัวกรอง (Type / Priority / วันที่ / Unread only) กดเพื่อล้างตัวกรอง
 * **Clear all / Clear shown** — ลบการแจ้งเตือนที่แสดงอยู่ออกจากรายการ **ของตัวเอง** (ผู้ใช้อื่นยังเห็นของตนตามปกติ; เอกสารไม่ถูกแตะ) — ถ้ามีตัวกรอง จะลบเฉพาะรายการที่ตรงตัวกรอง
 * **×** ท้ายแต่ละรายการ — ลบรายการนั้นออกจากรายการของตัวเอง
+
+## เปิด / Preview / Download ไฟล์ไม่ได้บนเครื่องอื่น
+ระบบจะแสดงสาเหตุและวิธีแก้ในหน้า Preview / Download (และใน Source Management):
+
+| ข้อความ | สาเหตุ | วิธีแก้ |
+|---|---|---|
+| This PC is not allowed to open files … | เครื่องนี้ยังไม่ได้เลือกโฟลเดอร์ | กด **Allow this PC to open files** แล้วเลือกโฟลเดอร์ (เลือกที่ Share ระดับบนก็ได้ ระบบหาโฟลเดอร์ที่ถูกต้องให้เอง) |
+| The file server needs your Windows sign-in | Server (เช่น `\\192.168.0.26`) ต้องใส่ User/Password และ Windows ยังไม่ได้ลงชื่อเข้า | กด Win+R → วาง path (ปุ่ม Copy) → ใส่ User/Password → ติ๊ก **Remember my credentials** → กลับมากด **Retry** |
+| Wrong folder selected on this PC | เลือกโฟลเดอร์ที่ไม่มีไฟล์ของ Source นี้ | **Choose the folder again** — เลือกโฟลเดอร์ชื่อเดียวกับเครื่อง Indexing (แสดงไว้ที่ Source Management → Folder indexed) หรือ Share ที่อยู่เหนือขึ้นไป |
+| File not found at the source | ไฟล์ถูกย้าย/เปลี่ยนชื่อ/ลบหลัง Sync ล่าสุด | Sync ครั้งถัดไปจะอัปเดต index |
+| Your role … is not allowed to preview | Role (เช่น Viewer) ไม่มีสิทธิ์ preview | Admin เปลี่ยน Role เป็น User หรือติ๊ก preview ใน Roles & Permissions |

@@ -56,8 +56,19 @@
     const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
     const c = DF.connectors.get(s.type); if (!c.requestAccess) throw err(400, 'This source does not need connecting');
     // Connecting only lets THIS PC open the files (preview/download). Choosing a different folder changes what is indexed.
-    if (!DF.authz.can('indexing.run') && (input.pick || !DF.shared.isReader())) throw err(403, 'Permission denied: indexing.run');
-    const label = await c.requestAccess(s, { pick: input.pick });
+    // On reader PCs anyone who may preview can (re)choose the folder: it is checked against the index and only affects this PC.
+    if (!DF.authz.can('indexing.run') && !DF.shared.isReader()) throw err(403, 'Permission denied: indexing.run');
+    // PCs that only open files must pick a folder that really holds this source's files (checked + aligned);
+    // the indexing PC defines the folder, and its name is shared so other PCs know what to pick.
+    const indexingPc = DF.authz.can('indexing.run') && !DF.shared.isReader();
+    let label;
+    try { label = await c.requestAccess(s, { pick: input.pick, verify: !indexingPc }); }
+    catch (e) { if (e.access) throw Object.assign(err(409, e.message), { access: e.access }); throw e; }
+    if (indexingPc) {
+      const row = await DF.db.get('source_handles', s.id);
+      const fresh = await DF.db.get('document_sources', s.id);
+      if (row && fresh && fresh.root_name !== row.folder_name) { fresh.root_name = row.folder_name; await DF.db.put('document_sources', fresh); }
+    }
     await DF.audit.log('source.connect', { id: s.id, name: s.name, folder: label });
     DF.events.emit('sources:changed'); return { connected: label };
   });

@@ -79,7 +79,7 @@
       else if (status > 500) DF.log.warn('api', `${method} ${p} unavailable: ${e.message}`);
       if (status === 403) DF.audit.log('access.denied', { method, path: p, reason: e.message }, 'failure');
       if (status === 401 && !r.opts.public) DF.events.emit('auth:required');
-      return { ok: false, status, error: e.message || 'Unexpected error' };
+      return Object.assign({ ok: false, status, error: e.message || 'Unexpected error' }, e.access ? { access: e.access } : {});
     }
   }
 

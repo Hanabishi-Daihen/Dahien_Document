@@ -53,6 +53,11 @@ Mos\
 * Lock (`lock.json`) ป้องกันการมีเครื่อง Indexing สองเครื่อง — ถ้าเครื่องเดิมไม่ได้ส่ง heartbeat เกิน 10 นาที กด **Make this PC the indexing PC** บนเครื่องใหม่ได้
 * Users / Roles / Settings / Sources / Access policies ใช้ร่วมกัน (แก้จากเครื่องไหนก็ได้; ถ้าแก้ส่วนเดียวกันพร้อมกัน ค่าที่บันทึกทีหลังชนะ) — Favorites, Saved searches และประวัติค้นหาอยู่ในแต่ละเครื่อง
 
+**Server ที่ต้องใส่ User/Password (เช่น `\\192.168.0.26`)**
+* Browser ใช้การลงชื่อเข้า Server ของ Windows — DocFinder ไม่เก็บและไม่กรอกรหัสผ่านให้
+* ให้ผู้ใช้แต่ละเครื่องเปิด path ใน File Explorer หนึ่งครั้ง ใส่ User/Password แล้วติ๊ก *Remember my credentials* (หรือ IT เพิ่มให้ที่ Control Panel → Credential Manager → Windows Credentials → *Add a Windows credential*: Internet or network address = `192.168.0.26`)
+* ถ้าไม่ติ๊ก Remember ต้องลงชื่อใหม่ทุกครั้งที่ Windows sign-out/restart — DocFinder จะแสดงขั้นตอนนี้ให้อัตโนมัติเมื่อเข้าไม่ได้
+
 **ข้อควรทราบ**
 * ทดสอบกับโฟลเดอร์โปรเจกต์เดียวก่อน แล้วค่อยเพิ่ม Share ทั้งหมด
 * Share ขนาดใหญ่: ก่อน Sync ครั้งแรก ให้กด **Scope & analysis → Analyze** แล้วเลือก *Important documents only* และ Skip โฟลเดอร์ที่ไม่ต้องค้นหา (Backup, รูปถ่าย ฯลฯ)

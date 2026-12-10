@@ -136,7 +136,9 @@
     try { file = await fileOf(ctx, d); }
     catch (e) {
       const src = ctx.sourcesById[d.source_id];
-      return { kind: 'text', text: stored ? stored.text : '', warning: 'Original file not reachable (' + e.message + '). Showing indexed text.', connect_source: e.code === 'needs_connect' && src ? { id: src.id, name: src.name } : null };
+      const access = e.access || { code: 'error', message: e.message, source: src ? { id: src.id, name: src.name, location: src.location || '' } : null };
+      const text = stored ? stored.text : '';
+      return { kind: 'text', text, access, warning: access.message + (text ? ' Showing the text saved in the index instead.' : ' No saved text is available for this file (only its name and details were indexed).') };
     }
     if (d.file_type === 'pdf') return { kind: 'pdf', url: URL.createObjectURL(new Blob([file], { type: 'application/pdf' })) };
     if (d.file_type === 'image' && ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'].includes(d.ext)) return { kind: 'image', url: URL.createObjectURL(file) };
@@ -154,7 +156,9 @@
   route('GET', '/documents/{id}/download', { perm: 'download', access: true, schema: { id: { type: 'uuid', required: true } } }, async (ctx) => {
     const d = await docOr404(ctx, ctx.input.id);
     if (d.status === 'deleted') throw err(410, 'Document no longer exists at the source');
-    const file = await fileOf(ctx, d);
+    let file;
+    try { file = await fileOf(ctx, d); }
+    catch (e) { if (e.access) throw Object.assign(err(409, e.message), { access: e.access }); throw e; }
     await DF.audit.log('document.download', { document_id: d.id, name: d.name });
     return { name: d.name, blob: file };
   });

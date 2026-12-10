@@ -426,6 +426,86 @@ os.remove(os.path.join(root,'HR/Salary/Salary_2025.csv'))`]);
   check('× removes a single notification', !(await api('GET', '/notifications', { limit: 1000 })).data.items.some(i => i.id === one));
   await page.click('[data-clear-list]'); await page.click('.modal [data-ok]'); await page.waitForTimeout(500);
   check('"Clear all" empties my notification list', (await api('GET', '/notifications', { limit: 1000 })).data.total === 0 && await page.isDisabled('[data-clear-list]'));
+
+  console.log('17. Opening files on other PCs: folder choice, server sign-in, role');
+  // A share like \\192.168.0.26\control-ds\1 CONTROL WORKING\Projects Design, simulated with folder handles that
+  // behave like Edge's (Playwright cannot drive the real folder picker or SMB). Indexed root = "Projects Design".
+  const tree = (dir) => { const o = { d: {}, f: {} }; for (const n of fs.readdirSync(dir)) { const fp = path.join(dir, n); if (fs.statSync(fp).isDirectory()) o.d[n] = tree(fp); else o.f[n] = fs.readFileSync(fp).toString('base64'); } return o; };
+  const share = { d: { '1 CONTROL WORKING': { d: { 'Projects Design': tree(samples), 'Other Team': { d: {}, f: { 'readme.txt': Buffer.from('x').toString('base64') } } }, f: {} } }, f: {} };
+  await page.evaluate((share) => {
+    const deny = () => { if (window.__serverLocked) throw new DOMException('The request is not allowed by the user agent or the platform in the current context.', 'NotAllowedError'); };
+    const fileH = (name, b64) => ({ kind: 'file', name, async getFile() { deny(); return new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], name); } });
+    class Dir {
+      constructor(node, name) { this.node = node; this.name = name; this.kind = 'directory'; }
+      async queryPermission() { return 'granted'; } async requestPermission() { return 'granted'; }
+      async getDirectoryHandle(n) { deny(); if (!this.node.d[n]) throw new DOMException('A requested file or directory could not be found.', 'NotFoundError'); return new Dir(this.node.d[n], n); }
+      async getFileHandle(n) { deny(); if (!this.node.f[n]) throw new DOMException('A requested file or directory could not be found.', 'NotFoundError'); return fileH(n, this.node.f[n]); }
+      async *entries() { deny(); for (const [n, c] of Object.entries(this.node.d)) yield [n, new Dir(c, n)]; for (const [n, b] of Object.entries(this.node.f)) yield [n, fileH(n, b)]; }
+    }
+    window.__share = new Dir(share, 'control-ds');
+    window.__at = (p) => p.split('/').filter(Boolean).reduce((h, n) => new Dir(h.node.d[n], n), window.__share);
+    const handles = new Map(); const g = DF.db.get, put = DF.db.put;
+    DF.db.get = (store, k) => store === 'source_handles' ? Promise.resolve(handles.get(k) || null) : g(store, k);
+    DF.db.put = (store, v) => store === 'source_handles' ? (handles.set(v.source_id, v), Promise.resolve()) : put(store, v);
+    window.__pick = null; window.showDirectoryPicker = async () => window.__pick;
+  }, share);
+  // the indexed snapshot source now behaves like a Network Shared Folder
+  await page.evaluate(async (id) => { const s = await DF.db.get('document_sources', id); s.type = 'network'; s.location = '\\\\192.168.0.26\\control-ds\\1 CONTROL WORKING\\Projects Design'; await DF.db.put('document_sources', s); }, srcId);
+  const docId = (await search('pressure gauge')).items[0].id;
+  const pv17 = () => api('GET', `/documents/${docId}/preview`);
+  let r17 = await pv17();
+  check('PC without folder access: preview explains how to allow it', r17.data.access && r17.data.access.code === 'needs_connect', r17.data.access);
+
+  await page.evaluate(() => { window.__pick = window.__at('1 CONTROL WORKING/Projects Design'); });
+  const con = await api('POST', `/admin/sources/${srcId}/connect`, { pick: true });
+  const root = (await api('GET', '/admin/sources')).data.find(x => x.id === srcId).root_name;
+  r17 = await pv17();
+  check('indexing PC connects: folder name is recorded for other PCs; preview works', con.ok && root === 'Projects Design' && r17.data.kind === 'text' && /pressure gauge/i.test(r17.data.text), { con: con.error, root, r: r17.data });
+
+  const conn = (p) => page.evaluate(async ([id, p]) => { window.__pick = window.__at(p); const s = await DF.db.get('document_sources', id);
+    try { return { ok: await DF.connectors.get('network').requestAccess(s, { pick: true, verify: true }) }; } catch (e) { return { code: e.code, msg: e.message }; } }, [srcId, p]);
+  let c1 = await conn('');                       // the share root, two levels above
+  r17 = await pv17();
+  check('other PC picks the share root: the indexed folder is found below it automatically', c1.ok && /Projects Design/.test(c1.ok) && /pressure gauge/i.test(r17.data.text || ''), { c1, r: r17.data.kind });
+  c1 = await conn('1 CONTROL WORKING/Projects Design/QA');   // a folder inside the indexed root
+  r17 = await pv17();
+  check('other PC picks a sub-folder: paths are aligned to it', c1.ok && /pressure gauge/i.test(r17.data.text || ''), { c1, r: r17.data });
+  c1 = await conn('1 CONTROL WORKING/Other Team');
+  check('a folder that does not hold the indexed files is refused with guidance', c1.code === 'wrong_folder' && /Projects Design/.test(c1.msg), c1);
+
+  await conn('');
+  await page.evaluate(() => { window.__serverLocked = true; });
+  r17 = await pv17();
+  check('server asks for user/password: preview says to sign in to the server in Windows', r17.data.access && r17.data.access.code === 'needs_login', r17.data.access);
+  await page.goto(base + `#/document/${docId}?tab=preview`); await page.waitForSelector('.df-access-help');
+  const helpTxt = await page.textContent('.df-access-help');
+  check('sign-in help shows the steps and the server path to copy', /user name and password/i.test(helpTxt) && /Remember my credentials/.test(helpTxt) && (await page.inputValue('.df-access-help [data-loc]')).includes('192.168.0.26'), helpTxt.slice(0, 200));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'access-signin-help.png') });
+  const st17 = (await api('GET', '/admin/sources')).data.find(x => x.id === srcId).status;
+  check('Source Management flags the source as needing server sign-in', st17.state === 'offline' && st17.code === 'needs_login', st17);
+  const dl17 = await api('GET', `/documents/${docId}/download`);
+  check('download gives the same guidance instead of a raw error', dl17.status === 409 && dl17.access && dl17.access.code === 'needs_login', dl17);
+  await page.evaluate(() => { window.__serverLocked = false; });
+  await page.click('.df-access-help [data-acc-retry]');
+  await page.waitForFunction(() => /pressure gauge/i.test(document.querySelector('.df-preview-text') ? document.querySelector('.df-preview-text').textContent : ''), null, { timeout: 5000 });
+  check('after signing in, Retry opens the file', true);
+
+  await page.evaluate(async () => { delete window.__share.node.d['1 CONTROL WORKING'].d['Projects Design'].d.QA.d.Calibration.f['Calibration_Record_2024.txt']; });
+  r17 = await pv17();
+  check('file moved/deleted since the last sync is reported as such', r17.data.access && r17.data.access.code === 'not_found', r17.data.access);
+
+  await api('POST', '/admin/users', { username: 'viewer17', display_name: 'View Only', password: 'Viewer12345', role: 'viewer' }).catch(() => {});
+  await page.evaluate(() => DF.api.post('/auth/logout'));
+  await page.evaluate(() => DF.api.post('/auth/login', { username: 'viewer17', password: 'Viewer12345' }));
+  await page.evaluate(() => DF.shell.start());
+  await page.evaluate((id) => DF.ui.previewModal(id), docId); await page.waitForSelector('.modal [data-pv] .df-empty');
+  const vt = await page.textContent('.modal [data-pv]');
+  check('Viewer role: preview explains the role limit and how to change it', /not allowed to preview/.test(vt) && /Roles & Permissions/.test(vt), vt);
+  await page.click('.modal .btn-close'); await page.waitForTimeout(300);
+  await page.evaluate(() => DF.api.post('/auth/logout'));
+  await page.evaluate(() => DF.api.post('/auth/login', { username: 'admin', password: 'Admin12345' }));
+  await page.evaluate(() => DF.shell.start());
+  await page.evaluate(async (id) => { const s = await DF.db.get('document_sources', id); s.type = 'upload'; await DF.db.put('document_sources', s); }, srcId);
   check('no uncaught page errors', errors.filter(e => !/favicon|ERR_FILE_NOT_FOUND|localhost:9|ERR_UNSAFE_PORT/.test(e)).length === 0, errors);
   await browser.close();
   console.log(`\n${passed} passed, ${failed} failed`);

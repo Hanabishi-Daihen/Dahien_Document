@@ -17,11 +17,76 @@
   };
 
   /** Call the internal API; shows an error toast and returns null on failure. */
-  UI.call = async (method, path, body, { quiet = false } = {}) => {
+  UI.call = async (method, path, body, { quiet = false, onAccessFixed } = {}) => {
     const fn = { GET: DF.api.get, POST: DF.api.post, PUT: DF.api.put, DELETE: DF.api.del }[method];
     const r = method === 'GET' ? await fn(path, body) : await fn(path, body);
-    if (!r.ok) { if (!quiet && r.status !== 401) UI.toast(r.error, r.status >= 500 ? 'danger' : 'warning'); return null; }
+    if (!r.ok) {
+      if (r.access && !quiet) UI.accessModal(r.access, onAccessFixed);          // explain what to do instead of a bare error
+      else if (!quiet && r.status !== 401) UI.toast(r.error, r.status >= 500 ? 'danger' : 'warning');
+      return null;
+    }
     return r.data;
+  };
+
+  // ---------- "cannot open the original file" help (per PC: folder permission, Windows sign-in, folder choice) ----------
+  UI.accessHelp = (a) => {
+    if (!a) return '';
+    const s = a.source || {};
+    const loc = s.location || '';
+    const copy = loc ? `<div class="input-group input-group-sm my-2" style="max-width:560px"><input class="form-control font-monospace" readonly value="${esc(loc)}" data-loc><button class="btn btn-outline-secondary" type="button" data-copy-loc><i class="bi bi-clipboard"></i> Copy</button></div>` : '';
+    const folderHint = `In the folder window, type ${loc ? `<code>${esc(loc)}</code>` : 'the server path'} into the address bar${s.root_name ? ` and select the folder <b>${esc(s.root_name)}</b> (or the share above it)` : ''}.`;
+    const body = {
+      needs_connect: `<div class="fw-semibold"><i class="bi bi-plug"></i> This PC is not allowed to open files from “${esc(s.name)}” yet</div>
+        <div class="fs-7 mt-1">Click the button and choose the folder once. ${folderHint} The browser remembers it (choose “Allow on every visit” if offered).</div>
+        <div class="mt-2 d-flex gap-2 flex-wrap"><button class="btn btn-sm btn-warning" data-acc-connect><i class="bi bi-folder2-open"></i> Allow this PC to open files</button></div>`,
+      needs_login: `<div class="fw-semibold"><i class="bi bi-key"></i> The file server needs your Windows sign-in</div>
+        <div class="fs-7 mt-1">${esc(a.message)}</div>
+        <ol class="fs-7 mt-2 mb-1 ps-3">
+          <li>Press <kbd>Win</kbd> + <kbd>R</kbd> (or open File Explorer) and paste the server path:${copy || ` <b>${esc(s.root_name || s.name)}</b>`}</li>
+          <li>Enter the <b>user name and password</b> for the server (ask IT if you do not have them) and tick <b>Remember my credentials</b>.</li>
+          <li>When the folder opens in File Explorer, come back here and click <b>Retry</b>.</li>
+        </ol>
+        <div class="fs-8 text-muted-2">DocFinder cannot type the password for you: Windows keeps the server sign-in, the browser only uses it. If no sign-in window appears, your Windows account has no access to this share — ask IT.</div>
+        <div class="mt-2 d-flex gap-2 flex-wrap"><button class="btn btn-sm btn-primary" data-acc-retry><i class="bi bi-arrow-clockwise"></i> Retry</button><button class="btn btn-sm btn-outline-secondary" data-acc-pick><i class="bi bi-folder2-open"></i> Choose the folder again</button></div>`,
+      wrong_folder: `<div class="fw-semibold"><i class="bi bi-folder-x"></i> Wrong folder selected on this PC</div>
+        <div class="fs-7 mt-1">${esc(a.message)}</div><div class="fs-7 mt-1">${folderHint}</div>${copy}
+        <div class="mt-2"><button class="btn btn-sm btn-warning" data-acc-pick><i class="bi bi-folder2-open"></i> Choose the folder again</button></div>`,
+      not_found: `<div class="fw-semibold"><i class="bi bi-file-earmark-x"></i> File not found at the source</div><div class="fs-7 mt-1">${esc(a.message)} The next sync on the indexing PC updates the index.</div>
+        <div class="mt-2"><button class="btn btn-sm btn-outline-primary" data-acc-retry><i class="bi bi-arrow-clockwise"></i> Retry</button></div>`
+    }[a.code] || `<div class="fs-7">${esc(a.message)}</div><div class="mt-2"><button class="btn btn-sm btn-outline-primary" data-acc-retry><i class="bi bi-arrow-clockwise"></i> Retry</button></div>`;
+    return `<div class="alert ${a.code === 'not_found' ? 'alert-secondary' : 'alert-warning'} df-access-help">${body}</div>`;
+  };
+
+  /** Wire the buttons of UI.accessHelp inside `root`; onFixed() runs after a successful connect / on Retry. */
+  UI.bindAccessHelp = (root, a, onFixed) => {
+    if (!a || !root) return;
+    const s = a.source || {};
+    const connect = async (pick) => {
+      const r = await UI.call('POST', `/admin/sources/${s.id}/connect`, { pick }, { onAccessFixed: onFixed });
+      if (r) { UI.toast(`Connected: ${r.connected}`, 'success'); onFixed && onFixed(); }
+    };
+    const q = (sel) => root.querySelector(sel);
+    if (q('[data-acc-connect]')) q('[data-acc-connect]').onclick = () => connect(false);
+    if (q('[data-acc-pick]')) q('[data-acc-pick]').onclick = () => connect(true);
+    if (q('[data-acc-retry]')) q('[data-acc-retry]').onclick = () => onFixed && onFixed();
+    if (q('[data-copy-loc]')) q('[data-copy-loc]').onclick = async () => {
+      const inp = q('[data-loc]');
+      try { await navigator.clipboard.writeText(inp.value); } catch (e) { inp.select(); document.execCommand('copy'); }
+      UI.toast('Path copied — paste it into Win+R or File Explorer', 'success');
+    };
+  };
+
+  /** Shown instead of a bare "Permission denied" when the user's ROLE lacks a permission. */
+  UI.roleBlocked = (perm) => {
+    const me = DF.auth.current() || {}; const role = (DF.ROLES[me.role] || {}).label || me.role;
+    const what = { preview: 'preview documents', download: 'download documents' }[perm] || perm;
+    return `<div class="df-empty"><i class="bi bi-shield-lock"></i>Your role <b>${esc(role)}</b> is not allowed to ${esc(what)}.
+      <div class="fs-7 text-muted-2 mt-1">Ask an administrator to give you the role <b>User</b>, or to tick “${esc(perm)}” for ${esc(role)} in Admin Panel → Roles &amp; Permissions.</div></div>`;
+  };
+
+  UI.accessModal = (a, onFixed) => {
+    const d = UI.modal({ title: 'Cannot open the original file', size: 'lg', body: UI.accessHelp(a), footer: '<button class="btn btn-light" data-bs-dismiss="modal">Close</button>' });
+    UI.bindAccessHelp(d.el, a, () => { d.close(); onFixed && onFixed(); });
   };
 
   UI.modal = ({ title, body, footer = '', size = 'lg', onShown }) => {
@@ -148,19 +213,20 @@
   };
 
   UI.download = async (id) => {
-    const r = await UI.call('GET', `/documents/${id}/download`);
+    const r = await UI.call('GET', `/documents/${id}/download`, null, { onAccessFixed: () => UI.download(id) });
     if (r) U.download(r.name, r.blob);
   };
 
   UI.renderPreview = (container, p) => {
     if (!p) { container.innerHTML = '<div class="df-empty"><i class="bi bi-exclamation-circle"></i>Preview unavailable</div>'; return; }
-    const warn = p.warning ? `<div class="alert alert-warning py-2">${esc(p.warning)}${p.connect_source ? `<div class="mt-2"><button class="btn btn-sm btn-warning" data-connect-src="${esc(p.connect_source.id)}"><i class="bi bi-plug"></i> Allow this PC to open files from "${esc(p.connect_source.name)}"</button> <span class="fs-8">Select the same folder once (e.g. the \\\\server\\share path).</span></div>` : ''}</div>` : '';
+    const warn = p.access ? UI.accessHelp(p.access) + (p.text ? '<div class="fs-8 text-muted-2 mb-1"><i class="bi bi-info-circle"></i> Text saved in the index:</div>' : '')
+      : p.warning ? `<div class="alert alert-warning py-2">${esc(p.warning)}</div>` : '';
     const note = p.note ? `<div class="alert alert-info py-2">${esc(p.note)}</div>` : '';
     if (p.kind === 'pdf') container.innerHTML = `<iframe class="df-preview-frame" src="${p.url}" title="PDF preview"></iframe>`;
     else if (p.kind === 'image') container.innerHTML = `<div class="text-center"><img src="${p.url}" class="img-fluid border rounded" alt="Preview"></div>`;
     else if (p.kind === 'table') {
       container.innerHTML = warn + (p.tables || []).map(t => `<h6 class="mt-2">${esc(t.name)}</h6><div class="df-table-wrap"><table class="table table-sm table-bordered table-striped mb-3"><tbody>${t.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('');
-    } else if (p.kind === 'text') container.innerHTML = warn + note + `<div class="df-preview-text">${esc(p.text || '(no extractable text)')}</div>`;
+    } else if (p.kind === 'text') container.innerHTML = warn + note + (p.access && !p.text ? '' : `<div class="df-preview-text">${esc(p.text || '(no extractable text)')}</div>`);
     else container.innerHTML = note + '<div class="df-empty"><i class="bi bi-file-earmark"></i>No preview</div>';
     if (p.url) container._revoke = p.url;
   };
@@ -170,15 +236,15 @@
     const d = UI.modal({
       title: `${UI.fileIcon(doc.file_type)} ${esc(doc.name)} ${UI.revisionBadges(doc)}`, size: 'xl',
       body: '<div data-pv><div class="text-center p-5"><div class="spinner-border text-primary"></div></div></div>',
-      footer: `<a class="btn btn-light" href="#/document/${esc(id)}" data-bs-dismiss="modal">Details</a><button class="btn btn-primary" data-dl><i class="bi bi-download"></i> Download</button>`
+      footer: `<a class="btn btn-light" href="#/document/${esc(id)}" data-bs-dismiss="modal">Details</a>${doc.can_download && doc.status !== 'deleted' ? '<button class="btn btn-primary" data-dl><i class="bi bi-download"></i> Download</button>' : ''}`
     });
-    d.el.querySelector('[data-dl]').onclick = () => UI.download(id);
+    if (d.el.querySelector('[data-dl]')) d.el.querySelector('[data-dl]').onclick = () => UI.download(id);
     const pv = d.el.querySelector('[data-pv]');
+    if (!doc.can_preview) { pv.innerHTML = UI.roleBlocked('preview'); return; }
     const load = async () => {
       const p = await UI.call('GET', `/documents/${id}/preview`);
       UI.renderPreview(pv, p);
-      const cb = pv.querySelector('[data-connect-src]');
-      if (cb) cb.onclick = async () => { if (await UI.call('POST', `/admin/sources/${cb.dataset.connectSrc}/connect`, {})) { UI.toast('Folder connected on this PC', 'success'); load(); } };
+      UI.bindAccessHelp(pv, p && p.access, load);
     };
     await load();
     d.el.addEventListener('df:closed', () => { if (pv._revoke) URL.revokeObjectURL(pv._revoke); });

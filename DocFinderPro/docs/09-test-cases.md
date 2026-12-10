@@ -105,3 +105,14 @@ node tests/e2e.test.js
 | 16.2 | Filter Type → Clear shown | Only matching notifications leave my list; others stay |
 | 16.3 | × on one item | That item leaves my list |
 | 16.4 | Clear all | My list empty; button disabled; other users unaffected |
+
+## 17. Opening files on other PCs (automated, §17 — simulated share handles)
+| # | Case | Expected |
+|---|------|----------|
+| 17.1 | No folder chosen on this PC | Preview shows "Allow this PC" help |
+| 17.2 | Indexing PC connects | Folder name stored (`root_name`) for other PCs |
+| 17.3 | Other PC picks share root / sub-folder | Indexed folder found automatically; preview works |
+| 17.4 | Other PC picks an unrelated folder | Refused: wrong_folder with folder name to choose |
+| 17.5 | Server requires sign-in | Preview, download and Source Management show sign-in steps + path to copy; Retry works after sign-in |
+| 17.6 | File moved since sync | not_found message |
+| 17.7 | Viewer role preview | Role limit explained |
