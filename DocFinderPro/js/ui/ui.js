@@ -198,7 +198,10 @@
 
   /** Shared click handling for docRow actions inside a container. */
   UI.bindDocActions = (root) => {
-    root.addEventListener('click', async (e) => {
+    // Pages re-render into the same persistent container, so bind once per root:
+    // replace any earlier handler instead of stacking another (which opened N previews per click).
+    if (root._dfDocActions) root.removeEventListener('click', root._dfDocActions);
+    root._dfDocActions = async (e) => {
       const b = e.target.closest('[data-act]'); if (!b || !root.contains(b)) return;
       const id = b.dataset.id;
       switch (b.dataset.act) {
@@ -209,7 +212,8 @@
         case 'copy': e.preventDefault(); try { await navigator.clipboard.writeText(b.dataset.path); UI.toast('Path copied', 'success'); } catch (x) { UI.toast(b.dataset.path); } break;
         default: break;
       }
-    });
+    };
+    root.addEventListener('click', root._dfDocActions);
   };
 
   UI.download = async (id) => {
@@ -231,8 +235,14 @@
     if (p.url) container._revoke = p.url;
   };
 
+  let previewBusy = false;
   UI.previewModal = async (id) => {
-    const doc = await UI.call('GET', `/documents/${id}`); if (!doc) return;
+    // One preview at a time: ignore repeat clicks while one is opening or open.
+    if (previewBusy || document.querySelector('.modal.show [data-pv]')) return;
+    previewBusy = true;
+    let doc;
+    try { doc = await UI.call('GET', `/documents/${id}`); } finally { previewBusy = false; }
+    if (!doc) return;
     const d = UI.modal({
       title: `${UI.fileIcon(doc.file_type)} ${esc(doc.name)} ${UI.revisionBadges(doc)}`, size: 'xl',
       body: '<div data-pv><div class="text-center p-5"><div class="spinner-border text-primary"></div></div></div>',

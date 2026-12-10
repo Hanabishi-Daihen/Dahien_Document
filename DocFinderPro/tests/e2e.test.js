@@ -537,6 +537,23 @@ os.remove(os.path.join(root,'HR/Salary/Salary_2025.csv'))`]);
   });
   check('upgrade adds Design Sheet to saved categories; an admin can still remove it', mig.added && mig.saved && mig.stillGone && mig.back, mig);
   await page.evaluate(() => DF.classifier.reclassifyAll(true));
+
+  // §19 Preview opens exactly one modal, even after the search page has re-rendered many times
+  await page.goto(base + '#/search?q=wiring'); await page.waitForSelector('[data-act=preview]');
+  for (const p of ['pdf', 'excel', '', 'pdf', '']) { await page.goto(base + `#/search?q=wiring&types=${p}`); await page.waitForTimeout(150); }
+  await page.goto(base + '#/search?q=wiring'); await page.waitForSelector('[data-act=preview]');
+  await page.waitForTimeout(200);
+  const pvCount0 = await page.evaluate(async () => (await DF.db.getAll('audit_logs')).filter(a => a.action === 'document.preview').length).catch(() => null);
+  await page.click('[data-act=preview] >> nth=0');
+  await page.waitForSelector('.modal.show [data-pv]'); await page.waitForTimeout(700);
+  check('one Preview click opens exactly one modal after re-renders', await page.locator('.modal [data-pv]').count() === 1, await page.locator('.modal [data-pv]').count());
+  await page.evaluate(() => { const b = document.querySelector('[data-act=preview]'); b.click(); b.click(); }); await page.waitForTimeout(600);
+  check('clicking Preview again while one is open does not stack another', await page.locator('.modal [data-pv]').count() === 1);
+  const pvCount1 = await page.evaluate(async () => (await DF.db.getAll('audit_logs')).filter(a => a.action === 'document.preview').length).catch(() => null);
+  if (pvCount0 !== null) check('a single preview is logged once', pvCount1 - pvCount0 === 1, [pvCount0, pvCount1]);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+  check('preview closes cleanly', await page.locator('.modal').count() === 0);
+
   check('no uncaught page errors', errors.filter(e => !/favicon|ERR_FILE_NOT_FOUND|localhost:9|ERR_UNSAFE_PORT/.test(e)).length === 0, errors);
   await browser.close();
   console.log(`\n${passed} passed, ${failed} failed`);
