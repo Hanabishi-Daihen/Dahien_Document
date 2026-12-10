@@ -116,3 +116,10 @@ node tests/e2e.test.js
 | 17.5 | Server requires sign-in | Preview, download and Source Management show sign-in steps + path to copy; Retry works after sign-in |
 | 17.6 | File moved since sync | not_found message |
 | 17.7 | Viewer role preview | Role limit explained |
+
+## 18. Design Sheet category (automated, §18)
+| # | Case | Expected |
+|---|------|----------|
+| 18.1 | Files under `B_FUNDAMENTAL DESIGN SHEET` (any depth), incl. "Cable_Schedule…" | Category = Design Sheet (folder rule beats name keywords) |
+| 18.2 | Filter / facet / `cat:design_sheet` | Only those files; facet count correct |
+| 18.3 | Saved categories from before this version | Design Sheet added on upgrade; deleting it in Settings sticks |

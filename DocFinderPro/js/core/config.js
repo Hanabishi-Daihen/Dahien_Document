@@ -80,9 +80,17 @@
     // The highest score >= minScore becomes the document's category.
     classification: {
       enabled: true,
+      knownDefaults: [],                   // set on save: default categories that existed then (newer defaults are added on upgrade)
       minScore: 2,
       contentChars: 8000,
+      // Per category: name[] keywords (file name / title / folder), content[] keywords (extracted text),
+      // folders[] = folder names (any level; * wildcard) whose files ALWAYS belong to the category,
+      // fileTypes{} = bonus per file type. Order matters only for ties.
       categories: [
+        { id: 'design_sheet', label: 'Design Sheet', icon: 'bi-journal-richtext', color: '#0f766e',
+          folders: ['B_FUNDAMENTAL DESIGN SHEET'],
+          name: ['design sheet', 'fundamental design sheet'],
+          content: ['design sheet^0.5'] },
         { id: 'schematic', label: 'Schematic Control', icon: 'bi-diagram-3-fill', color: '#1d6ff2',
           name: ['schematic', 'schematic diagram', 'control schematic', 'control diagram', 'control drawing', 'control circuit', 'circuit diagram', 'elementary diagram', 'ผังวงจร', 'วงจรควบคุม'],
           content: ['schematic diagram', 'control schematic', 'control circuit', 'circuit diagram', 'elementary diagram', 'schematic^0.5'] },

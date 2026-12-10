@@ -234,7 +234,7 @@
         for (const c of cats) {
           if (!c || typeof c.id !== 'string' || !/^[a-z0-9_]{1,40}$/.test(c.id)) throw err(400, 'Each category needs an id of lowercase letters, digits or _');
           if (ids.has(c.id)) throw err(400, `Duplicate category id ${c.id}`); ids.add(c.id);
-          for (const k of ['name', 'content']) if (c[k] !== undefined && !(Array.isArray(c[k]) && c[k].every(x => typeof x === 'string'))) throw err(400, `${c.id}.${k} must be a list of keywords`);
+          for (const k of ['name', 'content', 'folders']) if (c[k] !== undefined && !(Array.isArray(c[k]) && c[k].every(x => typeof x === 'string'))) throw err(400, `${c.id}.${k} must be a list of keywords`);
           if (c.color !== undefined && !/^#[0-9a-f]{3,8}$/i.test(c.color)) throw err(400, `${c.id}.color must be a hex colour`);
           if (c.icon !== undefined && !/^bi-[a-z0-9-]+$/.test(c.icon)) throw err(400, `${c.id}.icon must be a Bootstrap Icons class (bi-…)`);
         }
@@ -245,6 +245,7 @@
       validScope(input.value.scope); input.value.scope = DF.scope.clean(input.value.scope);
     }
     if (input.section === 'branding' && input.value.logoUrl && !/^(data:image\/(png|jpeg|webp|gif|svg\+xml);base64,|(?![a-z]+:)[\w./ -]+\.(png|jpe?g|webp|gif|svg)$)/i.test(input.value.logoUrl)) throw err(400, 'logoUrl must be an image path inside the app folder (e.g. assets/img/logo.png) or a data:image URL');
+    if (input.section === 'classification') input.value.knownDefaults = DF.DEFAULT_CONFIG.classification.categories.map(c => c.id);
     await DF.settings.save(input.section, input.value);
     await DF.audit.log('settings.update', { section: input.section });
     return DF.settings.get()[input.section];

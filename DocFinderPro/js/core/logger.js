@@ -38,10 +38,23 @@
   }
   let current = JSON.parse(JSON.stringify(DF.DEFAULT_CONFIG));
 
+  // Categories that existed before saved classification settings recorded knownDefaults.
+  const LEGACY_DEFAULT_CATEGORIES = ['schematic', 'enclosure', 'internal_wiring', 'external_wiring', 'mdu', 'bom', 'order'];
+  /** Saved category lists replace the defaults; add default categories introduced after they were saved
+   *  (a default the admin deleted is in knownDefaults and stays deleted). */
+  function addNewDefaultCategories(cfg, saved) {
+    if (!saved || !Array.isArray(saved.categories)) return;
+    const known = new Set(Array.isArray(saved.knownDefaults) && saved.knownDefaults.length ? saved.knownDefaults : LEGACY_DEFAULT_CATEGORIES);
+    const have = new Set(cfg.classification.categories.map(c => c && c.id));
+    const add = DF.DEFAULT_CONFIG.classification.categories.filter(c => !have.has(c.id) && !known.has(c.id));
+    if (add.length) cfg.classification.categories = JSON.parse(JSON.stringify(add)).concat(cfg.classification.categories);
+  }
+
   DF.settings = {
     async load() {
       const row = await DF.db.get('settings', 'config');
       current = deepMerge(JSON.parse(JSON.stringify(DF.DEFAULT_CONFIG)), row ? row.value : {});
+      addNewDefaultCategories(current, row ? row.value.classification : null);
       return current;
     },
     get() { return current; },

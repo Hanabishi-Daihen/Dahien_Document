@@ -147,3 +147,9 @@ Administrator กำหนดสิทธิ์ของแต่ละ Role ไ
 | Wrong folder selected on this PC | เลือกโฟลเดอร์ที่ไม่มีไฟล์ของ Source นี้ | **Choose the folder again** — เลือกโฟลเดอร์ชื่อเดียวกับเครื่อง Indexing (แสดงไว้ที่ Source Management → Folder indexed) หรือ Share ที่อยู่เหนือขึ้นไป |
 | File not found at the source | ไฟล์ถูกย้าย/เปลี่ยนชื่อ/ลบหลัง Sync ล่าสุด | Sync ครั้งถัดไปจะอัปเดต index |
 | Your role … is not allowed to preview | Role (เช่น Viewer) ไม่มีสิทธิ์ preview | Admin เปลี่ยน Role เป็น User หรือติ๊ก preview ใน Roles & Permissions |
+
+## หมวด Design Sheet
+* ไฟล์ทุกไฟล์ที่อยู่ในโฟลเดอร์ **B_FUNDAMENTAL DESIGN SHEET** (ทุกระดับย่อยลงไป) ถูกจัดเป็น **Design Sheet** เสมอ — แม้ชื่อไฟล์จะมีคำของหมวดอื่น เช่น "Cable Schedule"
+* กรองได้ที่ Search → Document Category → Design Sheet หรือพิมพ์ `cat:design_sheet`
+* เปลี่ยน/เพิ่มชื่อโฟลเดอร์ได้ที่ Admin → Settings → classification → หมวด `design_sheet` → `folders` (ไม่สนตัวพิมพ์เล็ก/ใหญ่, `_` เท่ากับช่องว่าง, ใช้ `*` ได้) — หมวดอื่นก็ใช้ `folders` แบบเดียวกันได้
+* เมื่อใช้ Index scope แบบ *Important documents only* ไฟล์ในโฟลเดอร์นี้นับเป็นเอกสารสำคัญและถูกอ่านเนื้อหา

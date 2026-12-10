@@ -506,6 +506,37 @@ os.remove(os.path.join(root,'HR/Salary/Salary_2025.csv'))`]);
   await page.evaluate(() => DF.api.post('/auth/login', { username: 'admin', password: 'Admin12345' }));
   await page.evaluate(() => DF.shell.start());
   await page.evaluate(async (id) => { const s = await DF.db.get('document_sources', id); s.type = 'upload'; await DF.db.put('document_sources', s); }, srcId);
+
+  console.log('18. Design Sheet category (folder B_FUNDAMENTAL DESIGN SHEET)');
+  const dsDir = path.join(samples, 'B_FUNDAMENTAL DESIGN SHEET', 'PP0984B');
+  fs.mkdirSync(dsDir, { recursive: true });
+  fs.writeFileSync(path.join(dsDir, 'Cable_Schedule_PP0984B.txt'), 'External wiring cable schedule for PP0984B. Interconnection list.');
+  fs.writeFileSync(path.join(samples, 'B_FUNDAMENTAL DESIGN SHEET', 'Rating_Calculation.txt'), 'Transformer rating calculation sheet');
+  await page.goto(base + '#/sources'); await page.waitForSelector('[data-snap]', { state: 'attached' });
+  await page.setInputFiles('[data-snap]', samples); await page.waitForTimeout(300); await waitIdle();
+  const ds = await search('', { categories: ['design_sheet'] });
+  check('every file under the Design Sheet folder is classified Design Sheet (folder rule beats name keywords)', ds.total === 2 && ds.items.every(i => i.doc_category === 'design_sheet'), ds.items.map(i => [i.path, i.doc_category]));
+  check('Design Sheet appears in the category filter', (ds.facets.categories || {}).design_sheet === 2, ds.facets.categories);
+  const outside = await search('control wiring diagram');
+  check('files outside the folder keep their own category', outside.items.every(i => i.doc_category !== 'design_sheet'));
+  const opq = await search('cat:design_sheet cable');
+  check('cat:design_sheet query operator works', opq.total === 1, opq.total);
+  await page.goto(base + '#/search?q=&cat=design_sheet'); await page.waitForSelector('.df-cat-badge');
+  check('search page shows the Design Sheet badge', /Design Sheet/.test(await page.textContent('#df-main, main, body')));
+  // installations that saved their own categories before Design Sheet existed get it added on upgrade
+  const mig = await page.evaluate(async () => {
+    const row = (await DF.db.get('settings', 'config')) || { key: 'config', value: {} };
+    const legacy = JSON.parse(JSON.stringify(DF.DEFAULT_CONFIG.classification)); legacy.categories = legacy.categories.filter(c => c.id !== 'design_sheet'); delete legacy.knownDefaults;
+    row.value.classification = legacy; await DF.db.put('settings', row); await DF.settings.load();
+    const added = DF.settings.get().classification.categories.some(c => c.id === 'design_sheet');
+    const v = JSON.parse(JSON.stringify(DF.settings.get().classification)); v.categories = v.categories.filter(c => c.id !== 'design_sheet');
+    const r = await DF.api.put('/admin/settings/classification', { value: v }); await DF.settings.load();
+    const stillGone = !DF.settings.get().classification.categories.some(c => c.id === 'design_sheet');
+    await DF.api.del('/admin/settings/classification'); await DF.settings.load();
+    return { added, saved: r.ok, stillGone, back: DF.settings.get().classification.categories.some(c => c.id === 'design_sheet') };
+  });
+  check('upgrade adds Design Sheet to saved categories; an admin can still remove it', mig.added && mig.saved && mig.stillGone && mig.back, mig);
+  await page.evaluate(() => DF.classifier.reclassifyAll(true));
   check('no uncaught page errors', errors.filter(e => !/favicon|ERR_FILE_NOT_FOUND|localhost:9|ERR_UNSAFE_PORT/.test(e)).length === 0, errors);
   await browser.close();
   console.log(`\n${passed} passed, ${failed} failed`);

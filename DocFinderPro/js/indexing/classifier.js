@@ -12,8 +12,9 @@
  * Documents are re-classified automatically when the rules change. */
 (function () {
   'use strict';
-  const VERSION = 1;
+  const VERSION = 2;
   const W = { name: 3, title: 2, path: 2, content: 1 };
+  const FOLDER_SCORE = 100;   // a category folder rule is decisive (e.g. everything under "B_FUNDAMENTAL DESIGN SHEET")
 
   function norm(s) {
     return ' ' + String(s || '').toLowerCase()
@@ -35,6 +36,7 @@
     compiled = (cfg.categories || []).filter(c => c && c.id).map(c => ({
       id: String(c.id), label: c.label || c.id, icon: c.icon || 'bi-tag-fill', color: c.color || '#64748b',
       name: (c.name || []).map(parseKw).filter(k => k.kw), content: (c.content || []).map(parseKw).filter(k => k.kw),
+      folders: (c.folders || []).map(f => String(f).trim()).filter(Boolean).map(f => f.includes('*') ? { label: f, rx: DF.util.globToRegex(f) } : { label: f, n: norm(f).trim() }),
       fileTypes: c.fileTypes || {}
     }));
     return compiled;
@@ -56,7 +58,9 @@
     const cfg = DF.settings.get().classification || {};
     const empty = { category: null, categories: [], confidence: null, scores: [], reason: [] };
     if (cfg.enabled === false) return empty;
-    const folders = String(d.path || '').split('/').slice(0, -1).join(' ');
+    const segs = String(d.path || '').split('/').slice(0, -1);
+    const folders = segs.join(' ');
+    const segNorm = segs.map(s => norm(s).trim());
     const f = {
       name: norm(String(d.name || '').replace(/\.[^.]+$/, '')),
       title: norm(d.title && d.title !== String(d.name || '').replace(/\.[^.]+$/, '') ? d.title : ''),
@@ -66,6 +70,10 @@
     const results = [];
     for (const c of rules()) {
       let score = 0; const why = [];
+      for (const fr of c.folders) {
+        const i = fr.rx ? segs.findIndex(s => fr.rx.test(s)) : segNorm.indexOf(fr.n);
+        if (i >= 0) { score += FOLDER_SCORE; why.push(`folder: "${segs[i]}"`); break; }
+      }
       for (const k of c.name) {
         for (const fld of ['name', 'title', 'path']) {
           if (has(f[fld], k.kw)) { score += W[fld] * k.w; why.push(`${fld}: "${k.kw}"`); break; }
