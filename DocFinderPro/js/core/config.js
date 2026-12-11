@@ -33,9 +33,10 @@
       // Default index scope for sources without their own (Source Management → Scope):
       //   content: 'all' = read every readable file · 'important' = read only files whose name/folder matches a
       //   document category (others: name/metadata only) · 'none' = never open files (names/metadata only)
-      //   contentTypes: file types (DF.FILE_TYPES keys) whose text may be read; skipFolders: folder names or
-      //   relative paths (wildcards *) not indexed at all; skipExtensions: extensions not indexed at all
-      scope: { content: 'all', contentTypes: ['pdf', 'excel', 'word', 'powerpoint', 'cad', 'text'], skipFolders: [], skipExtensions: [] }
+      //   fileTypes: the ONLY file types synced at all (DF.FILE_TYPES keys; others are not listed in the index);
+      //   contentTypes: file types whose text may be read; skipFolders: folder names or relative paths
+      //   (wildcards *) not indexed at all; skipExtensions: extensions not indexed at all
+      scope: { fileTypes: ['pdf', 'word', 'excel', 'image'], content: 'all', contentTypes: ['pdf', 'excel', 'word', 'powerpoint', 'cad', 'text'], skipFolders: [], skipExtensions: [] }
     },
 
     // ---------- Metadata extraction rules (regex as strings, case-insensitive) ----------

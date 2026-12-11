@@ -27,7 +27,9 @@
   const READABLE_TYPES = () => Object.entries(DF.FILE_TYPES).filter(([, t]) => t.exts.some(e => DF.extractors.EXTRACTABLE.has(e)));
   const gb = (b) => U.formatBytes(b || 0);
   const scopeSummary = (s) => {
-    const sc = s.scope_effective || {}; const bits = [MODE_INFO[sc.content] ? MODE_INFO[sc.content][0] : sc.content];
+    const sc = s.scope_effective || {}; const bits = [];
+    if ((sc.fileTypes || []).length) bits.push('Sync: ' + sc.fileTypes.map(t => (DF.FILE_TYPES[t] || {}).label || t).join(', '));
+    bits.push(MODE_INFO[sc.content] ? MODE_INFO[sc.content][0] : sc.content);
     if ((sc.skipFolders || []).length) bits.push(`${sc.skipFolders.length} folder rule${sc.skipFolders.length > 1 ? 's' : ''} skipped`);
     if ((sc.skipExtensions || []).length) bits.push('skip .' + sc.skipExtensions.join(', .'));
     return bits.join(' · ') + (s.scope_inherited ? ' (default)' : '');
@@ -62,6 +64,9 @@
         <div class="col-lg-5"><form data-scope>
           <div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" id="sc-inh" name="inherit" ${s.scope_inherited ? 'checked' : ''}><label class="form-check-label fs-7" for="sc-inh">Use the default scope from Settings</label></div>
           <fieldset data-fields>
+          <div class="fw-semibold mb-1">File types to sync</div>
+          <div class="d-flex flex-wrap gap-3 fs-7">${Object.entries(DF.FILE_TYPES).filter(([k]) => k !== 'other').concat([['other', DF.FILE_TYPES.other]]).map(([k, t]) => `<div class="form-check"><input class="form-check-input" type="checkbox" name="fileTypes" value="${k}" id="sft-${k}" ${!(sc.fileTypes || []).length || sc.fileTypes.includes(k) ? 'checked' : ''}><label class="form-check-label" for="sft-${k}">${UI.fileIcon(k)} ${esc(t.label)}</label></div>`).join('')}</div>
+          <div class="fs-8 text-muted-2 mt-1 mb-3">Unticked types are not synced at all (not even their names) and are removed from the index at the next sync. The files on the server are not touched.</div>
           <div class="fw-semibold mb-1">Which files are opened to search inside them?</div>
           ${['important', 'all', 'none'].map(m => `<label class="df-scope-opt d-block border rounded p-2 mb-2"><input class="form-check-input me-1" type="radio" name="content" value="${m}" ${sc.content === m ? 'checked' : ''}> <b>${MODE_INFO[m][0]}</b><div class="fs-8 text-muted-2 ms-4">${MODE_INFO[m][1]}</div></label>`).join('')}
           <div class="fw-semibold mt-3 mb-1">File types whose text may be read</div>
@@ -83,12 +88,15 @@
     });
     const f = d.el.querySelector('[data-scope]');
     const read = () => ({
+      fileTypes: (() => { const all = f.querySelectorAll('[name=fileTypes]'); const on = Array.from(all).filter(i => i.checked).map(i => i.value); return on.length === all.length ? [] : on; })(),
       content: (f.querySelector('[name=content]:checked') || {}).value || 'all',
       contentTypes: Array.from(f.querySelectorAll('[name=contentTypes]:checked')).map(i => i.value),
       skipFolders: f.skipFolders.value.split('\n').map(x => x.trim()).filter(Boolean),
       skipExtensions: f.skipExtensions.value.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean)
     });
     const syncInherit = () => { f.querySelector('[data-fields]').disabled = f.inherit.checked; };
+    // at least one file type must stay ticked (an empty list would mean "every type")
+    f.querySelectorAll('[name=fileTypes]').forEach(i => i.addEventListener('change', () => { if (!f.querySelector('[name=fileTypes]:checked')) { i.checked = true; UI.toast('Keep at least one file type to sync', 'warning'); } }));
     let haveItems = false;
     const estimate = U.debounce(async () => {
       const box = d.el.querySelector('[data-plan-box]'); if (!box) return;

@@ -227,7 +227,23 @@
       : p.warning ? `<div class="alert alert-warning py-2">${esc(p.warning)}</div>` : '';
     const note = p.note ? `<div class="alert alert-info py-2">${esc(p.note)}</div>` : '';
     if (p.kind === 'pdf') container.innerHTML = `<iframe class="df-preview-frame" src="${p.url}" title="PDF preview"></iframe>`;
-    else if (p.kind === 'image') container.innerHTML = `<div class="text-center"><img src="${p.url}" class="img-fluid border rounded" alt="Preview"></div>`;
+    else if (p.kind === 'image') {
+      container.innerHTML = `${p.note ? `<div class="alert alert-info py-2">${esc(p.note)}</div>` : ''}
+        <div class="d-flex align-items-center gap-2 mb-2 fs-7"><div class="btn-group btn-group-sm" role="group" aria-label="Zoom">
+          <button class="btn btn-outline-secondary active" data-zoom="fit" title="Fit to window"><i class="bi bi-arrows-angle-contract"></i> Fit</button>
+          <button class="btn btn-outline-secondary" data-zoom="1" title="Actual size"><i class="bi bi-zoom-in"></i> 100%</button></div>
+          <button class="btn btn-sm btn-outline-secondary" data-rotate title="Rotate 90°"><i class="bi bi-arrow-clockwise"></i></button>
+          <span class="text-muted-2 ms-auto" data-size></span></div>
+        <div class="df-image-view" data-view><img src="${p.url}" alt="${esc(p.name || 'Preview')}" data-img></div>`;
+      const img = container.querySelector('[data-img]'), view = container.querySelector('[data-view]');
+      let rot = 0;
+      img.onload = () => { container.querySelector('[data-size]').textContent = `${(p.width || img.naturalWidth).toLocaleString()} × ${(p.height || img.naturalHeight).toLocaleString()} px`; };
+      img.onerror = () => { view.innerHTML = '<div class="df-empty"><i class="bi bi-image"></i>This image could not be displayed. Use Download to open it.</div>'; };
+      const zoom = (z) => { view.classList.toggle('actual', z === '1'); container.querySelectorAll('[data-zoom]').forEach(b => b.classList.toggle('active', b.dataset.zoom === z)); };
+      container.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => zoom(b.dataset.zoom));
+      img.onclick = () => zoom(view.classList.contains('actual') ? 'fit' : '1');
+      container.querySelector('[data-rotate]').onclick = () => { rot = (rot + 90) % 360; img.style.transform = rot ? `rotate(${rot}deg)` : ''; };
+    }
     else if (p.kind === 'table') {
       container.innerHTML = warn + (p.tables || []).map(t => `<h6 class="mt-2">${esc(t.name)}</h6><div class="df-table-wrap"><table class="table table-sm table-bordered table-striped mb-3"><tbody>${t.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('');
     } else if (p.kind === 'text') container.innerHTML = warn + note + (p.access && !p.text ? '' : `<div class="df-preview-text">${esc(p.text || '(no extractable text)')}</div>`);

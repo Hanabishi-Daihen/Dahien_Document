@@ -128,6 +128,26 @@
     return c.getFile(src, d);
   }
 
+  const IMAGE_MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp' };
+  /** Images: shown as they are; TIFF (not displayable by Edge/Chrome) is decoded to PNG in the page. */
+  async function imagePreview(d, file) {
+    if (IMAGE_MIME[d.ext]) {
+      // files from some connectors carry no MIME type: give the browser one so it always renders
+      const blob = file.type && file.type.startsWith('image/') ? file : new Blob([file], { type: IMAGE_MIME[d.ext] });
+      return { kind: 'image', url: URL.createObjectURL(blob), name: d.name };
+    }
+    if (d.ext === 'tif' || d.ext === 'tiff') {
+      try {
+        const t = await DF.tiff.toPng(await file.arrayBuffer());
+        return { kind: 'image', url: URL.createObjectURL(t.blob), name: d.name, width: t.width, height: t.height, scale: t.scale,
+          note: t.scale > 1 ? `Large scan (${t.width.toLocaleString()} × ${t.height.toLocaleString()} px) shown at 1/${t.scale} size. Download for full resolution.` : null };
+      } catch (e) {
+        return { kind: 'none', note: `This TIFF cannot be previewed here (${e.message}). Use Download to open it.` };
+      }
+    }
+    return { kind: 'none', note: 'Preview is not available for this image format. Use Download to open it.' };
+  }
+
   route('GET', '/documents/{id}/preview', { perm: 'preview', access: true, schema: { id: { type: 'uuid', required: true } } }, async (ctx) => {
     const d = await docOr404(ctx, ctx.input.id);
     DF.audit.log('document.preview', { document_id: d.id, name: d.name });
@@ -141,7 +161,7 @@
       return { kind: 'text', text, access, warning: access.message + (text ? ' Showing the text saved in the index instead.' : ' No saved text is available for this file (only its name and details were indexed).') };
     }
     if (d.file_type === 'pdf') return { kind: 'pdf', url: URL.createObjectURL(new Blob([file], { type: 'application/pdf' })) };
-    if (d.file_type === 'image' && ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'].includes(d.ext)) return { kind: 'image', url: URL.createObjectURL(file) };
+    if (d.file_type === 'image') return imagePreview(d, file);
     if (['xlsx', 'xlsm'].includes(d.ext)) { const x = await DF.extractors.xlsx(await file.arrayBuffer(), { tables: true, maxRows: 300 }); return { kind: 'table', tables: x.tables }; }
     if (d.ext === 'csv') {
       const t = DF.extractors.decodeText(new Uint8Array(await file.slice(0, 500000).arrayBuffer()));

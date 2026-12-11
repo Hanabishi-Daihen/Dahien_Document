@@ -131,3 +131,10 @@ Mock ของ OpenAI-compatible, Anthropic, Gemini และ Ollama (Playwright
 * LLM และ Agent (search → read → ตอบพร้อม citation) ผ่านทั้ง 3 เจ้า cloud; Agent ปิดโดย admin → 403
 * Design Sheet: ไม่มีชื่อ/เนื้อหาใน request ใด ๆ ที่ส่งไป cloud (LLM, Agent, Summarize 403), หน้าเอกสารแจ้งเหตุผล, กันด้วยชื่อโฟลเดอร์แม้ไม่มี category · local provider อ่านได้ตามปกติ
 * UI: แท็บ AI Assistant (provider แบ่ง local/cloud, key hint, Design Sheet ล็อก), สวิตช์ LLM/Agent และขั้นตอน Agent ในแชท
+
+## 21. Sync only PDF / Word / Excel / images + image preview (automated, §21)
+* Default `indexing.scope.fileTypes` = pdf, word, excel, image (other types are not synced at all and are removed from the index at the next sync; files on the server are untouched)
+* Text / PowerPoint / CAD disappear from the index after a sync; PDF, Word, Excel, images stay
+* Preview: PNG, JPEG, and TIFF (CCITT Group 4 scan) converted in the page; Fit / 100% / rotate; size shown
+* Scope window shows "File types to sync"; unknown types rejected (400)
+* TIFF decoder also checked against Pillow output: uncompressed, PackBits, LZW (+predictor), Deflate, G3, G4; bilevel / grey / palette / RGB / RGBA; A0 scan 14000×9900 G4 decoded in ~1.7 s at 1/3 size

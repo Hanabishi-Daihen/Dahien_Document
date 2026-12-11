@@ -41,6 +41,11 @@ function check(name, cond, extra) {
   check('admin created and signed in', await page.isVisible('.df-topbar'));
 
   console.log('2. Add Folder Snapshot source & index');
+  const defTypes = await page.evaluate(() => DF.settings.get().indexing.scope.fileTypes);
+  check('default sync scope is PDF, Word, Excel and images only', JSON.stringify(defTypes) === JSON.stringify(['pdf', 'word', 'excel', 'image']), defTypes);
+  // sections 2–20 exercise every format (text, PowerPoint, CAD …): sync all types there; §21 tests the default
+  const setFileTypes = (types) => page.evaluate(async (t) => { const v = JSON.parse(JSON.stringify(DF.settings.get().indexing)); v.scope.fileTypes = t; return DF.api.put('/admin/settings/indexing', { value: v }); }, types);
+  await setFileTypes([]);
   await page.goto(page.url().split('#')[0] + '#/sources');
   await page.click('[data-add]');
   await page.selectOption('.modal [name=type]', 'upload');
@@ -699,6 +704,66 @@ os.remove(os.path.join(root,'HR/Salary/Salary_2025.csv'))`]);
   // the deliberate 401/403 answers above log "Failed to load resource" in the console; they are expected
   for (let i = errors.length - 1; i >= errBefore; i--) if (/status of 40[13]/.test(errors[i])) errors.splice(i, 1);
 
+
+  console.log('21. Sync only PDF / Word / Excel / images, and image preview (PNG, JPEG, TIFF scans)');
+  const imgDir = path.join(samples, 'Drawings Scan');
+  fs.mkdirSync(imgDir, { recursive: true });
+  let havePil = true;
+  try {
+    execFileSync('python3', ['-c', `
+import sys
+from PIL import Image, ImageDraw
+d = sys.argv[1]
+im = Image.new('1', (2400, 1700), 1); g = ImageDraw.Draw(im)
+g.rectangle([40, 40, 2360, 1660], outline=0, width=6)
+for i in range(0, 2200, 60): g.line([80 + i, 80, 120 + i, 1620], fill=0, width=2)
+im.save(d + '/PP0984B_Panel_Scan.tif', compression='group4')
+Image.new('RGB', (320, 200), (20, 120, 200)).save(d + '/Panel_Photo.png')
+Image.new('RGB', (300, 180), (200, 60, 20)).save(d + '/Site_Photo.jpg', quality=85)
+`, imgDir]);
+  } catch (e) { havePil = false; console.log('  (Pillow not installed: image fixtures skipped)'); }
+  await setFileTypes(['pdf', 'word', 'excel', 'image']);
+  const before21 = (await search('', {}, { pageSize: 500 })).facets.types || {};
+  await page.goto(base + '#/sources'); await page.waitForSelector('[data-snap]', { state: 'attached' });
+  await page.setInputFiles('[data-snap]', samples); await page.waitForTimeout(300); await waitIdle();
+  const after21 = await search('', {}, { pageSize: 1000 });
+  const types21 = after21.facets.types || {};
+  check('other file types are no longer in the index (text, PowerPoint, CAD …)', !types21.text && !types21.powerpoint && !types21.cad && !types21.other && (before21.text || before21.powerpoint || before21.cad), { before: before21, after: types21 });
+  check('PDF, Word and Excel stay in the index', types21.pdf > 0 && types21.word > 0 && types21.excel > 0, types21);
+  if (havePil) {
+    check('images are synced', types21.image === 3, types21);
+    const imgs = (await search('', { types: ['image'] })).items;
+    const png = imgs.find(i => i.name === 'Panel_Photo.png'), tif = imgs.find(i => i.name === 'PP0984B_Panel_Scan.tif');
+    const pvPng = await api('GET', `/documents/${png.id}/preview`);
+    check('PNG preview returns an image', pvPng.ok && pvPng.data.kind === 'image' && /^blob:/.test(pvPng.data.url), pvPng.data);
+    const pvTif = await api('GET', `/documents/${tif.id}/preview`);
+    check('TIFF (CCITT G4 scan) preview is converted to an image', pvTif.ok && pvTif.data.kind === 'image' && pvTif.data.width === 2400 && pvTif.data.height === 1700, pvTif.data);
+    await page.goto(base + '#/search?types=image'); await page.waitForSelector('[data-act=preview]');
+    await page.click(`[data-doc="${tif.id}"] [data-act=preview]`);
+    await page.waitForSelector('.modal.show [data-img]');
+    await page.waitForFunction(() => { const i = document.querySelector('.modal.show [data-img]'); return i && i.complete && i.naturalWidth > 0; });
+    check('TIFF shows in the preview window with its size', /2,400 × 1,700 px/.test(await page.textContent('.modal.show [data-size]')));
+    await page.click('.modal.show [data-zoom="1"]');
+    check('100% zoom shows actual size', await page.evaluate(() => document.querySelector('.modal.show [data-view]').classList.contains('actual')));
+    await shot('image-preview-tiff');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+    await page.click(`[data-doc="${imgs.find(i => i.name === 'Site_Photo.jpg').id}"] [data-act=preview]`);
+    await page.waitForFunction(() => { const i = document.querySelector('.modal.show [data-img]'); return i && i.complete && i.naturalWidth === 300; });
+    check('JPEG shows in the preview window', true);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(500);
+  }
+  // per-source scope screen offers the file types to sync
+  await page.goto(base + '#/sources'); await page.waitForSelector('button[data-scope]');
+  const scopeBtn = await page.$('button[data-scope]');
+  if (scopeBtn) {
+    await scopeBtn.click(); await page.waitForSelector('.modal.show [name=fileTypes]');
+    const ft = await page.evaluate(() => Object.fromEntries(Array.from(document.querySelectorAll('.modal.show [name=fileTypes]')).map(i => [i.value, i.checked])));
+    check('scope window: PDF/Word/Excel/Images ticked, CAD and text not', ft.pdf && ft.word && ft.excel && ft.image && !ft.cad && !ft.text, ft);
+    await page.keyboard.press('Escape'); await page.waitForTimeout(400);
+  } else check('scope window opens from Source Management', false);
+  const badFt = await page.evaluate(async () => { const v = JSON.parse(JSON.stringify(DF.settings.get().indexing)); v.scope.fileTypes = ['pdf', 'video']; return DF.api.put('/admin/settings/indexing', { value: v }); });
+  check('unknown file types are rejected', !badFt.ok && /video/.test(badFt.error), badFt);
+  await setFileTypes([]);
 
   check('no uncaught page errors', errors.filter(e => !/favicon|ERR_FILE_NOT_FOUND|localhost:9|ERR_UNSAFE_PORT/.test(e)).length === 0, errors);
   await browser.close();

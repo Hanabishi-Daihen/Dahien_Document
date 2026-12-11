@@ -168,3 +168,8 @@ mark { background: #fff3bf; padding: 0 1px; border-radius: 2px; }
 /* "or" divider on the sign-in card */
 .df-or { display: flex; align-items: center; gap: .6rem; color: var(--df-muted); font-size: .8rem; }
 .df-or::before, .df-or::after { content: ''; flex: 1; border-top: 1px solid var(--df-border); }
+
+/* image preview: fit to the window, click or "100%" for actual size (scrolls) */
+.df-image-view { max-height: 72vh; overflow: auto; text-align: center; background: repeating-conic-gradient(#f1f5f9 0 25%, #fff 0 50%) 0 0 / 16px 16px; border: 1px solid var(--bs-border-color); border-radius: .5rem; padding: .5rem; }
+.df-image-view img { max-width: 100%; max-height: calc(72vh - 1rem); cursor: zoom-in; transition: transform .15s; }
+.df-image-view.actual img { max-width: none; max-height: none; cursor: zoom-out; }

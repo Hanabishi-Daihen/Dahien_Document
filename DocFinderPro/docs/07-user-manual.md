@@ -153,3 +153,7 @@ Administrator กำหนดสิทธิ์ของแต่ละ Role ไ
 * กรองได้ที่ Search → Document Category → Design Sheet หรือพิมพ์ `cat:design_sheet`
 * เปลี่ยน/เพิ่มชื่อโฟลเดอร์ได้ที่ Admin → Settings → classification → หมวด `design_sheet` → `folders` (ไม่สนตัวพิมพ์เล็ก/ใหญ่, `_` เท่ากับช่องว่าง, ใช้ `*` ได้) — หมวดอื่นก็ใช้ `folders` แบบเดียวกันได้
 * เมื่อใช้ Index scope แบบ *Important documents only* ไฟล์ในโฟลเดอร์นี้นับเป็นเอกสารสำคัญและถูกอ่านเนื้อหา
+
+### ชนิดไฟล์ที่ sync และการดูรูปภาพ
+* ค่าเริ่มต้น sync เฉพาะ **PDF, Word, Excel, รูปภาพ** — ชนิดอื่น (DWG, PowerPoint, text ฯลฯ) ไม่ถูกดึงเข้า index เลย (ไฟล์บน server ไม่ถูกแตะ) เปลี่ยนได้ที่ Source Management → Scope & analysis → "File types to sync" หรือ Admin → Settings → indexing.scope.fileTypes
+* Preview รูปภาพ: PNG, JPG, GIF, BMP, WebP และ **TIFF** (รวมไฟล์สแกนขาวดำ CCITT G4) — ปุ่ม Fit / 100% / หมุน 90° · TIFF ขนาดใหญ่มากแสดงแบบย่อ (ดาวน์โหลดเพื่อดูความละเอียดเต็ม) · TIFF ที่บีบอัดแบบ JPEG ยังพรีวิวไม่ได้ ให้ดาวน์โหลด

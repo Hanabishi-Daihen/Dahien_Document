@@ -1,6 +1,6 @@
 /* Index scope: decides, per file, how much work the indexer does.
  *
- *   skip     — not indexed at all (excluded folders / file types)
+ *   skip     — not indexed at all (file type not in "fileTypes", excluded folders / extensions)
  *   meta     — name, folder, size, dates only; the file is NOT opened
  *   content  — the file is read and its text extracted (full-text search)
  *
@@ -21,7 +21,12 @@
   function clean(p) {
     p = p || {};
     const arr = (v) => (Array.isArray(v) ? v : String(v || '').split(/[\n,;]+/)).map(s => String(s).trim()).filter(Boolean);
+    // fileTypes: the only file types that are synced at all. Missing (a scope saved before this setting existed)
+    // = the default from Settings, so old per-source scopes follow the new company default. Empty list = every type.
+    const def = ((DF.settings.get().indexing || {}).scope || {}).fileTypes;
+    const ft = p.fileTypes !== undefined ? p.fileTypes : def !== undefined ? def : [];
     return {
+      fileTypes: arr(ft).filter(t => DF.FILE_TYPES[t]),
       content: MODES.includes(p.content) ? p.content : 'all',
       contentTypes: arr(p.contentTypes).filter(t => DF.FILE_TYPES[t]),
       skipFolders: arr(p.skipFolders).map(s => s.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')).filter(Boolean),
@@ -42,7 +47,8 @@
       byName: pol.skipFolders.filter(g => !g.includes('/')).map(rx),
       byPath: pol.skipFolders.filter(g => g.includes('/')).map(rx),
       ext: new Set(pol.skipExtensions),
-      types: new Set(pol.contentTypes)
+      types: new Set(pol.contentTypes),
+      files: new Set(pol.fileTypes || [])
     } });
     return pol;
   }
@@ -75,6 +81,7 @@
   function decide(item, pol, imp) {
     const c = compile(pol)._c;
     const ext = U.extOf(item.name);
+    if (c.files.size && !c.files.has(U.typeOfExt(ext))) return 'skip';
     if (c.ext.has(ext) || skipPath(item.path, pol)) return 'skip';
     if (!DF.extractors.EXTRACTABLE.has(ext)) return 'meta';
     if (pol.content === 'none') return 'meta';

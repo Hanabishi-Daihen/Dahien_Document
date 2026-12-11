@@ -89,8 +89,8 @@
   // ---------- index scope & source analysis ----------
   function validScope(sc) {
     if (sc.content !== undefined && !DF.scope.MODES.includes(sc.content)) throw err(400, `content must be one of: ${DF.scope.MODES.join(', ')}`);
-    for (const k of ['contentTypes', 'skipFolders', 'skipExtensions']) if (sc[k] !== undefined && !(Array.isArray(sc[k]) && sc[k].every(x => typeof x === 'string' && x.length <= 200) && sc[k].length <= 500)) throw err(400, `${k} must be a list of text values`);
-    const bad = (sc.contentTypes || []).filter(t => !DF.FILE_TYPES[t]); if (bad.length) throw err(400, `Unknown file type: ${bad.join(', ')}`);
+    for (const k of ['fileTypes', 'contentTypes', 'skipFolders', 'skipExtensions']) if (sc[k] !== undefined && !(Array.isArray(sc[k]) && sc[k].every(x => typeof x === 'string' && x.length <= 200) && sc[k].length <= 500)) throw err(400, `${k} must be a list of text values`);
+    const bad = [...(sc.contentTypes || []), ...(sc.fileTypes || [])].filter(t => !DF.FILE_TYPES[t]); if (bad.length) throw err(400, `Unknown file type: ${bad.join(', ')}`);
   }
   route('PUT', '/admin/sources/{id}/scope', { perm: 'sources.manage', schema: { id: { type: 'uuid', required: true }, scope: { type: 'object' }, inherit: { type: 'bool', default: false } } }, async ({ input }) => {
     const s = await DF.db.get('document_sources', input.id); if (!s) throw err(404, 'Source not found');
