@@ -97,7 +97,7 @@
     return isNaN(d) ? null : d.toISOString();
   }
 
-  async function pdf(buf) {
+  async function pdf(buf, opts = {}) {
     if (!window.pdfjsLib) throw new Error('PDF library not loaded');
     const maxPages = DF.settings.get().indexing.maxPdfPages;
     const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true, useSystemFonts: false }).promise;
@@ -108,6 +108,7 @@
       const pages = [];
       const n = Math.min(doc.numPages, maxPages);
       for (let i = 1; i <= n; i++) {
+        if (opts.signal && opts.signal.aborted) throw new DOMException('Cancelled', 'AbortError');   // scanned PDFs can take minutes
         const page = await doc.getPage(i);
         const tc = await page.getTextContent();
         let t = '';
@@ -165,7 +166,7 @@
     try {
       const buf = opts.buffer || await file.arrayBuffer();
       switch (ext) {
-        case 'pdf': return await pdf(buf);
+        case 'pdf': return await pdf(buf, opts);
         case 'docx': case 'docm': return await docx(buf);
         case 'doc': return DF.legacyOffice.doc(buf);
         case 'xls': return DF.legacyOffice.xls(buf, opts);
@@ -189,6 +190,7 @@
         }
       }
     } catch (e) {
+      if (e.name === 'AbortError' || (opts.signal && opts.signal.aborted)) throw new DOMException('Cancelled', 'AbortError');
       DF.log.warn('extract', `Extraction failed for ${name}: ${e.message}`);
       return { text: '', pages: null, meta: {}, method: 'error', error: e.message };
     }

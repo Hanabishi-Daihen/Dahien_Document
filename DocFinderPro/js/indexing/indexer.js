@@ -38,7 +38,7 @@
     }
     ctx.seen.add(path);
     const sameLevel = existing && levelOf(existing) === level && !ocrPending(existing, level);
-    if (existing && existing.status === 'active' && sameLevel && existing.size === item.size && existing.modified_at === item.modified_at && existing.extraction_method !== 'error') {
+    if (existing && existing.status === 'active' && sameLevel && existing.size === item.size && existing.modified_at === item.modified_at && (existing.extraction_method !== 'error' || failedRecently(existing))) {
       job.stats.unchanged++; return;
     }
     const file = await item.getFile();
@@ -57,7 +57,7 @@
       job.stats.unchanged++; return;
     }
 
-    const extracted = read ? await DF.extractors.extract(file, item.name, { buffer: buf && file.size <= cfg.maxExtractBytes ? buf : null })
+    const extracted = read ? await DF.extractors.extract(file, item.name, { buffer: buf && file.size <= cfg.maxExtractBytes ? buf : null, signal: ctx.signal })
       : { text: '', pages: null, meta: {}, method: 'metadata-only' };
     if (extracted.method === 'error') { job.stats.errors++; job.errors.length < 50 && job.errors.push(`${path}: ${extracted.error}`); }
     const meta = DF.metadata.enrich(Object.assign({}, item, { path }), extracted);
@@ -87,6 +87,9 @@
       notes.push({ type: 'document_updated', title: 'Document updated: ' + doc.name, message: doc.path, document_id: doc.id, source_id: source.id });
     }
   }
+
+  /** An unchanged file whose extraction failed is retried once a day (a broken file or an OCR timeout would slow every sync). */
+  const failedRecently = (d) => !!d.indexed_at && Date.now() - Date.parse(d.indexed_at) < 24 * 3600 * 1000;
 
   /** Read before OCR was available/enabled (scanned PDF, image): read again now that it is. */
   const ocrPending = (d, level) => level === 'content' && DF.ocr && DF.ocr.enabled() && /no text layer — OCR (off|planned)|OCR off|OCR planned/.test(d.extraction_method || '');
@@ -191,7 +194,7 @@
         if (item.deleted) { const d = byExt.get(item.external_id); if (d) await markDeleted(d, source, ctx); continue; }
         job.stats.scanned++; job.current = item.path;
         try { await processItem(source, item, ctx); }
-        catch (e) { job.stats.errors++; if (job.errors.length < 50) job.errors.push(`${item.path}: ${e.message}`); }
+        catch (e) { if (e.name === 'AbortError') throw e; job.stats.errors++; if (job.errors.length < 50) job.errors.push(`${item.path}: ${e.message}`); }
         if (Date.now() - lastSave > 700) { lastSave = Date.now(); await saveJob(job); await U.yieldUI(); }
       }
       if (job.mode === 'full') {
@@ -249,7 +252,7 @@
       if ((running && running.job.source_id === sourceId) || queue.some(q => q.sourceId === sourceId)) return Promise.resolve(null);
       return new Promise((resolve) => { queue.push({ sourceId, triggeredBy, resolve }); pump(); });
     },
-    cancel() { if (running) running.controller.abort(); queue.length = 0; },
+    cancel() { if (running) { running.controller.abort(); if (DF.ocr) DF.ocr.terminate(); } queue.length = 0; },
     status() { return { running: running ? running.job : null, queued: queue.map(q => q.sourceId) }; },
     recomputeFamilies, checkExpiry,
     /** Remove every indexed document of a source (when the source is deleted). */

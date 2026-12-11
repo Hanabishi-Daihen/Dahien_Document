@@ -146,6 +146,7 @@ Mock ของ OpenAI-compatible, Anthropic, Gemini และ Ollama (Playwright
 * OCR off: images indexed by name only; scanned PDF reports "no text layer — OCR off"; scan text not found
 * OCR card: installed languages listed, Test engine starts the engine, saving keeps the other indexing settings
 * OCR on: next sync re-reads images and scanned PDFs; English + Thai text in PNG, G4 TIFF and both PDF pages searchable; a picture without text adds no text; unchanged scans are not OCR'd again
+* Cancel during a 40-page scanned PDF stops within seconds (before the fix it waited for every page, ~28 s); OCR works again afterwards
 * Invalid OCR settings rejected (bad language code, out-of-range number, unknown key); missing language pack gives a clear error
 * Reader robustness (scratch test): 800 truncated/corrupted .doc/.xls files end in a clear error, none hangs
 

@@ -886,6 +886,28 @@ p1.save(d + '/Scanned_Report.pdf', save_all=True, append_images=[p2], resolution
     await page.setInputFiles('[data-snap]', samples); await page.waitForTimeout(300); await waitIdle();
     const j22 = (await api('GET', '/admin/indexing/status')).data.jobs[0];
     check('next sync: unchanged scans are skipped (no new OCR)', j22.stats.updated === 0 && j22.stats.new === 0, j22.stats);
+    // 4) Cancel stops a long scanned PDF between pages (does not wait for all pages)
+    execFileSync('python3', ['-c', `
+import sys
+from PIL import Image, ImageDraw
+pages = []
+for i in range(40):
+    im = Image.new('L', (1700, 2200), 255); g = ImageDraw.Draw(im)
+    for y in range(100, 2100, 70): g.rectangle([100, y, 1600, y + 30], fill=0)
+    pages.append(im.convert('RGB'))
+pages[0].save(sys.argv[1], save_all=True, append_images=pages[1:], resolution=200)
+`, path.join(scanDir, 'Long_Scan.pdf')]);
+    await page.setInputFiles('[data-snap]', samples);
+    await page.waitForFunction(() => /Long_Scan/.test((DF.indexer.status().running || {}).current || ''), null, { timeout: 60000 });
+    await page.waitForTimeout(1500);
+    const tCancel = Date.now();
+    await api('POST', '/admin/indexing/cancel');
+    await page.waitForFunction(() => !DF.indexer.status().running, null, { timeout: 60000 });
+    const cancelMs = Date.now() - tCancel;
+    const jc = (await api('GET', '/admin/indexing/status')).data.jobs[0];
+    check('Cancel stops OCR of a long scanned PDF within seconds', jc.status === 'cancelled' && cancelMs < 8000, { status: jc.status, cancelMs });
+    fs.unlinkSync(path.join(scanDir, 'Long_Scan.pdf'));
+    check('OCR works again after a cancel', (await page.evaluate(() => DF.api.request('POST', '/admin/ocr/test'))).ok);
   }
   const bad1 = await setOcr({ languages: ['eng; rm -rf'] });
   const bad2 = await setOcr({ maxPdfPages: 0 });

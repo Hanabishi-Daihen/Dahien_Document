@@ -17,6 +17,7 @@
 | Source = Offline | share/server ไม่ตอบสนอง หรือ path เปลี่ยน → Change folder |
 | ค้นหาเนื้อหา PDF/รูปสแกนไม่เจอ | ดูช่อง Extraction ในหน้าเอกสาร: "OCR off" → เปิด OCR ที่ Admin → Settings → OCR แล้ว Sync; "OCR failed: …" → กด Test engine; "low confidence" → ภาพไม่ชัด (สแกนใหม่ที่ 300 dpi) หรือลด Min confidence |
 | OCR engine could not start | ไฟล์ `assets/vendor/tesseract/` ไม่ครบ (copy โฟลเดอร์ทั้งหมด) หรือ browser เก่าไม่รองรับ WebAssembly SIMD (ใช้ Edge/Chrome รุ่นปัจจุบัน) |
+| ไฟล์ที่อ่านไม่สำเร็จ (Extraction = error) | ระบบลองอ่านใหม่วันละครั้ง หรือทันทีเมื่อไฟล์ถูกแก้ไข (กันไม่ให้ไฟล์เสีย/OCR timeout ทำให้ทุก Sync ช้า) — ดูรายการใน Indexing Monitor |
 | .doc/.xls ไม่มีเนื้อหา | Extraction บอกเหตุผล: ตั้งรหัสผ่าน หรือเป็นรูปแบบ Word 6/95, Excel 5/95 → Save as .docx/.xlsx |
 | ไฟล์ใหญ่ไม่มีเนื้อหา | เกิน `indexing.maxExtractBytes` (60MB) → ปรับใน Settings |
 | ผลค้นหาแปลกหลังอัปเดตเวอร์ชัน | Indexing Monitor → Rebuild search index |
