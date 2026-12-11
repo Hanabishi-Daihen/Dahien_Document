@@ -356,14 +356,22 @@
   }
   route('POST', '/ai/chat', { perm: 'ai.use', access: true, schema: { message: { type: 'string', required: true, max: 2000 }, conversation_id: { type: 'string', max: 36 }, document_ids: { type: 'array' }, mode: { type: 'string', enum: ['llm', 'agent'] } } }, async (ctx) => {
     const a = DF.settings.get().ai;
-    const mode = ctx.input.mode || a.defaultMode || 'llm';
+    // no mode sent → the admin default, but never Agent while Agent is switched off
+    const mode = ctx.input.mode || (a.allowAgent ? a.defaultMode : 'llm') || 'llm';
+    const docIds = ctx.input.document_ids || null;
+    if (docIds && (docIds.length > 50 || !docIds.every(x => typeof x === 'string' && x.length <= 40))) throw err(400, 'document_ids must be at most 50 document ids');
     if (mode === 'agent' && !a.allowAgent) throw err(403, 'AI Agent mode is turned off by the administrator');
     const conv = await conversationOf(ctx.user, ctx.input.conversation_id, ctx.input.message);
-    const history = (await DF.db.getByIndex('messages', 'conversation_id', conv.id)).sort((a, b) => a.created_at.localeCompare(b.created_at)).map(m => ({ role: m.role, content: m.content }));
+    const cloudNow = DF.aiPolicy.isCloud();
+    // Earlier answers written by a LOCAL model may quote documents the cloud policy blocks (e.g. Design Sheet).
+    // When the provider is now a cloud one, such answers are not replayed to it as conversation history.
+    const history = (await DF.db.getByIndex('messages', 'conversation_id', conv.id)).sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .filter(m => !cloudNow || m.role !== 'assistant' || m.cloud === true)
+      .map(m => ({ role: m.role, content: m.content }));
     await DF.db.put('messages', { id: U.uuid(), conversation_id: conv.id, role: 'user', content: ctx.input.message, created_at: U.nowUtc() });
-    const opts = { canAccess: ctx.canAccess, documentIds: ctx.input.document_ids || null, history };
+    const opts = { canAccess: ctx.canAccess, documentIds: docIds, history };
     const r = mode === 'agent' ? await DF.agent.run(ctx.input.message, opts) : await DF.rag.ask(ctx.input.message, opts);
-    const msg = { id: U.uuid(), conversation_id: conv.id, role: 'assistant', content: r.answer, citations: r.citations.map(({ text, ...c }) => c), verified: r.verified, mode, steps: r.steps || undefined, blocked: r.blocked || 0, created_at: U.nowUtc() };
+    const msg = { id: U.uuid(), conversation_id: conv.id, role: 'assistant', content: r.answer, citations: r.citations.map(({ text, ...c }) => c), verified: r.verified, mode, steps: r.steps || undefined, blocked: r.blocked || 0, cloud: cloudNow, provider: a.runtime, created_at: U.nowUtc() };
     await DF.db.put('messages', msg);
     conv.updated_at = msg.created_at; await DF.db.put('conversations', conv);
     await DF.audit.log('ai.chat', { conversation_id: conv.id, mode, provider: a.runtime, cloud: DF.aiPolicy.isCloud(), tools: (r.steps || []).length, withheld_by_policy: r.blocked || 0, citations: msg.citations.length, verified: r.verified, suspicious: !!r.suspicious });

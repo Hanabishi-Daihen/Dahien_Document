@@ -73,7 +73,7 @@
           <div class="col-xl-8">
             <div class="df-card mb-3"><div class="df-card-body">
               <form class="input-group input-group-lg" data-qs><span class="input-group-text bg-white"><i class="bi bi-search text-primary"></i></span><input class="form-control" name="q" placeholder="Search for documents, or ask AI…"><button class="btn btn-primary">Search</button></form>
-              <div class="d-flex flex-wrap gap-2 mt-3">${Object.entries(DF.FILE_TYPES).filter(([k]) => k !== 'text').map(([k, f]) => `<a class="df-chip text-decoration-none" href="#/search?types=${k}"><i class="bi ${f.icon}" style="color:${f.color}"></i>${f.label}<span class="count">${data.byType[k] || 0}</span></a>`).join('')}
+              <div class="d-flex flex-wrap gap-2 mt-3">${Object.entries(DF.FILE_TYPES).filter(([k]) => k !== 'text' && (data.byType[k] || !(DF.settings.get().indexing.scope.fileTypes || []).length || DF.settings.get().indexing.scope.fileTypes.includes(k))).map(([k, f]) => `<a class="df-chip text-decoration-none" href="#/search?types=${k}"><i class="bi ${f.icon}" style="color:${f.color}"></i>${f.label}<span class="count">${data.byType[k] || 0}</span></a>`).join('')}
                 <a class="df-chip text-decoration-none ms-auto" href="#/search?adv=1"><i class="bi bi-funnel"></i> Advanced Search</a></div>
             </div></div>
             <div class="df-card mb-3"><div class="df-card-header"><i class="bi bi-clock text-primary"></i><h6>Recently Modified Documents</h6><a class="ms-auto fs-7" href="#/search?sort=modified_desc">View all <i class="bi bi-arrow-right"></i></a></div>
