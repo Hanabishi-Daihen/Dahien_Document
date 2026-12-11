@@ -14,6 +14,46 @@
     external: 'Allowlist for future external document connectors.'
   };
 
+  /** OCR card (Settings tab): engine on/off, languages from the installed packs, limits, engine test. */
+  function ocrCard(o) {
+    const langs = (self.DF_OCR_LANG_LIST || []).slice();
+    for (const l of o.languages || []) if (!langs.some(x => x.code === l)) langs.push({ code: l, name: l + ' (not installed)' });
+    const num = (k, label, help) => `<div class="col-md-4"><label class="form-label fs-7" for="ocr-${k}">${label}</label><input type="number" class="form-control form-control-sm" id="ocr-${k}" data-o="${k}" value="${esc(o[k])}"><div class="fs-8 text-muted-2">${help}</div></div>`;
+    return `<div class="df-card mb-3" data-ocr><div class="df-card-header"><div><h6>OCR — scanned files</h6><div class="fs-8 text-muted-2">Reads text from scanned images (PNG, JPG, TIFF, …) and PDF pages without a text layer, on this PC, offline. Runs during sync; files already indexed are read again on the next sync.</div></div>
+      <div class="ms-auto d-flex gap-2"><button class="btn btn-sm btn-light" data-ocrtest><i class="bi bi-activity"></i> Test engine</button><button class="btn btn-sm btn-primary" data-ocrsave>Save</button></div></div>
+      <div class="df-card-body"><div class="row g-2">
+        <div class="col-md-4"><div class="form-check form-switch mt-1"><input class="form-check-input" type="checkbox" id="ocr-enabled" ${o.enabled ? 'checked' : ''}><label class="form-check-label" for="ocr-enabled">OCR enabled</label></div></div>
+        <div class="col-md-8"><div class="fs-7 mb-1">Languages</div><div class="d-flex flex-wrap gap-3">${langs.map(l => `<div class="form-check"><input class="form-check-input" type="checkbox" name="ocrLang" value="${esc(l.code)}" id="ocr-l-${esc(l.code)}" ${(o.languages || []).includes(l.code) ? 'checked' : ''}><label class="form-check-label" for="ocr-l-${esc(l.code)}">${esc(l.name)}</label></div>`).join('') || '<span class="text-muted-2 fs-7">No language packs installed (assets/vendor/tesseract/lang)</span>'}</div><div class="fs-8 text-muted-2">More languages make OCR slower. Add packs with tools/vendor-tesseract.js.</div></div>
+        ${num('maxPdfPages', 'Max PDF pages per file', 'Scanned pages read per PDF')}
+        ${num('renderDpi', 'PDF render DPI', '300 suits most scans')}
+        ${num('maxMegapixels', 'Max image size (MP)', 'Larger images are scaled down')}
+        ${num('minConfidence', 'Min confidence (0-100)', 'Lower results are discarded')}
+        ${num('timeoutSeconds', 'Timeout per page (s)', 'Stops a stuck page')}
+        <div class="col-12 fs-8" data-ocrstatus></div>
+      </div></div></div>`;
+  }
+  function bindOcr(card) {
+    const read = () => {
+      const v = { enabled: card.querySelector('#ocr-enabled').checked, languages: [...card.querySelectorAll('[name=ocrLang]:checked')].map(i => i.value) };
+      card.querySelectorAll('[data-o]').forEach(i => { v[i.dataset.o] = Number(i.value); });
+      if (v.enabled && !v.languages.length) throw new Error('Tick at least one OCR language');
+      return v;
+    };
+    card.querySelector('[data-ocrsave]').onclick = async () => {
+      let ocr; try { ocr = read(); } catch (e) { UI.toast(e.message, 'warning'); return; }
+      const cur = (await UI.call('GET', '/admin/settings')); if (!cur) return;
+      if (await UI.call('PUT', '/admin/settings/indexing', { value: Object.assign({}, cur.indexing, { ocr }) })) UI.toast('OCR settings saved — they apply from the next sync', 'success');
+    };
+    card.querySelector('[data-ocrtest]').onclick = async (e) => {
+      const b = e.currentTarget, out = card.querySelector('[data-ocrstatus]');
+      b.disabled = true; out.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Starting the OCR engine…';
+      try {
+        const r = await UI.call('POST', '/admin/ocr/test');
+        out.innerHTML = r ? `<span class="text-success"><i class="bi bi-check-circle"></i> OCR engine ready (${esc(r.languages.join(', '))}) ${r.already_running ? '— already running' : `in ${(r.ms / 1000).toFixed(1)} s`}</span>` : '<span class="text-danger">OCR engine not ready (see message)</span>';
+      } finally { b.disabled = false; }
+    };
+  }
+
   /** Generic settings form generated from the default config shape. */
   function settingsForm(section, value, keys) {
     const def = DF.DEFAULT_CONFIG[section];
@@ -215,10 +255,16 @@
       const s = await UI.call('GET', '/admin/settings'); if (!s) return;
       pane.innerHTML = Object.keys(SECTION_INFO).map(sec => `<div class="df-card mb-3" data-sec="${sec}"><div class="df-card-header"><div><h6 class="text-capitalize">${sec === 'graph' ? 'Microsoft 365' : sec}</h6><div class="fs-8 text-muted-2">${esc(SECTION_INFO[sec])}</div></div>
         <div class="ms-auto d-flex gap-2"><button class="btn btn-sm btn-light" data-reset>Defaults</button><button class="btn btn-sm btn-primary" data-save>Save</button></div></div>
-        <div class="df-card-body"><div class="row g-2">${settingsForm(sec, s[sec])}</div></div></div>`).join('');
+        <div class="df-card-body"><div class="row g-2">${settingsForm(sec, s[sec], sec === 'indexing' ? Object.keys(DF.DEFAULT_CONFIG.indexing).filter(k => k !== 'ocr') : undefined)}</div></div></div>`).join('');
+      pane.querySelector('[data-sec="indexing"]').insertAdjacentHTML('afterend', ocrCard(s.indexing.ocr));
+      bindOcr(pane.querySelector('[data-ocr]'));
       pane.querySelectorAll('[data-sec]').forEach(card => {
         const sec = card.dataset.sec;
-        card.querySelector('[data-save]').onclick = async () => { let v; try { v = readForm(card); } catch (e) { UI.toast(e.message, 'warning'); return; } if (await UI.call('PUT', `/admin/settings/${sec}`, { value: v })) UI.toast('Settings saved', 'success'); };
+        card.querySelector('[data-save]').onclick = async () => {
+          let v; try { v = readForm(card); } catch (e) { UI.toast(e.message, 'warning'); return; }
+          if (sec === 'indexing') v.ocr = DF.settings.get().indexing.ocr;   // edited in its own card; a save replaces the section
+          if (await UI.call('PUT', `/admin/settings/${sec}`, { value: v })) UI.toast('Settings saved', 'success');
+        };
         card.querySelector('[data-reset]').onclick = async () => { if (await UI.confirm(`Reset ${sec} settings to defaults?`) && await UI.call('DELETE', `/admin/settings/${sec}`)) tabs.settings(pane); };
       });
     },

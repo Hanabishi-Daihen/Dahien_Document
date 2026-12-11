@@ -15,7 +15,9 @@
 |---|---|
 | Source = Needs access | browser ต้องยืนยันสิทธิ์ทุก session → กด Connect |
 | Source = Offline | share/server ไม่ตอบสนอง หรือ path เปลี่ยน → Change folder |
-| ค้นหาเนื้อหา PDF ไม่เจอ | PDF เป็นภาพสแกน (Extraction = "no text layer") → รอ OCR Phase 3 |
+| ค้นหาเนื้อหา PDF/รูปสแกนไม่เจอ | ดูช่อง Extraction ในหน้าเอกสาร: "OCR off" → เปิด OCR ที่ Admin → Settings → OCR แล้ว Sync; "OCR failed: …" → กด Test engine; "low confidence" → ภาพไม่ชัด (สแกนใหม่ที่ 300 dpi) หรือลด Min confidence |
+| OCR engine could not start | ไฟล์ `assets/vendor/tesseract/` ไม่ครบ (copy โฟลเดอร์ทั้งหมด) หรือ browser เก่าไม่รองรับ WebAssembly SIMD (ใช้ Edge/Chrome รุ่นปัจจุบัน) |
+| .doc/.xls ไม่มีเนื้อหา | Extraction บอกเหตุผล: ตั้งรหัสผ่าน หรือเป็นรูปแบบ Word 6/95, Excel 5/95 → Save as .docx/.xlsx |
 | ไฟล์ใหญ่ไม่มีเนื้อหา | เกิน `indexing.maxExtractBytes` (60MB) → ปรับใน Settings |
 | ผลค้นหาแปลกหลังอัปเดตเวอร์ชัน | Indexing Monitor → Rebuild search index |
 | ข้อมูลหาย | browser ล้างข้อมูล/ลบ profile → Restore จาก backup แล้ว Connect source ใหม่ |
@@ -23,7 +25,7 @@
 
 ## โครงสร้างโค้ด & การต่อยอด
 * เพิ่ม Connector: สร้างไฟล์ใน `js/connectors/` แล้ว `DF.connectors.register({...})` ตาม contract ใน `registry.js` และเพิ่ม `<script>` ใน `index.html`
-* เพิ่ม file format: เพิ่ม case ใน `js/indexing/extractors.js`
+* เพิ่ม file format: เพิ่ม case ใน `js/indexing/extractors.js` (Office 97–2003: `legacy-office.js`, OCR: `ocr.js`)
 * เพิ่ม API: `DF.api.route(method, path, {perm, schema, access}, handler)`
 * เพิ่มหน้า: `DF.pages.<name> = { title, perm, render(el, params, arg) }`
 * เพิ่ม AI runtime/model: `DF.aiRuntime.register()` / Settings → Local AI
@@ -31,4 +33,4 @@
 * ทุกครั้งที่แก้: รัน `node tests/e2e.test.js`
 
 ## License ของไลบรารีที่รวมไว้
-Bootstrap 5.3.3 (MIT), Bootstrap Icons 1.11.3 (MIT), pdf.js 3.11.174 (Apache-2.0), MSAL Browser 2.39 (MIT) — ไฟล์ LICENSE อยู่ใน `assets/vendor/*/`
+Bootstrap 5.3.3 (MIT), Bootstrap Icons 1.11.3 (MIT), pdf.js 3.11.174 (Apache-2.0), MSAL Browser 2.39 (MIT), tesseract.js-core 6.1.2 + traineddata eng/tha 4.0.0_best_int (Apache-2.0; สร้างด้วย `tools/vendor-tesseract.js`) — ไฟล์ LICENSE อยู่ใน `assets/vendor/*/`

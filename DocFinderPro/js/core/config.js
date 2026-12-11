@@ -36,7 +36,12 @@
       //   fileTypes: the ONLY file types synced at all (DF.FILE_TYPES keys; others are not listed in the index);
       //   contentTypes: file types whose text may be read; skipFolders: folder names or relative paths
       //   (wildcards *) not indexed at all; skipExtensions: extensions not indexed at all
-      scope: { fileTypes: ['pdf', 'word', 'excel', 'image'], content: 'all', contentTypes: ['pdf', 'excel', 'word', 'powerpoint', 'cad', 'text'], skipFolders: [], skipExtensions: [] }
+      scope: { fileTypes: ['pdf', 'word', 'excel', 'image'], content: 'all', contentTypes: ['pdf', 'excel', 'word', 'powerpoint', 'cad', 'text', 'image'], skipFolders: [], skipExtensions: [] },
+      // OCR of scanned files (images incl. TIFF, PDF pages without a text layer). Offline engine in assets/vendor/tesseract/.
+      //   languages: language packs in assets/vendor/tesseract/lang/<code>.js (add more with tools/vendor-tesseract.js)
+      //   maxPdfPages: pages OCR'd per PDF · renderDpi: PDF page render resolution · maxMegapixels: larger images are scaled down
+      //   minConfidence: results with a lower mean confidence (0–100) are discarded (photos without text give noise)
+      ocr: { enabled: true, languages: ['eng', 'tha'], maxPdfPages: 30, renderDpi: 300, maxMegapixels: 16, minConfidence: 30, timeoutSeconds: 120 }
     },
 
     // ---------- Metadata extraction rules (regex as strings, case-insensitive) ----------

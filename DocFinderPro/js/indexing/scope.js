@@ -84,6 +84,7 @@
     if (c.files.size && !c.files.has(U.typeOfExt(ext))) return 'skip';
     if (c.ext.has(ext) || skipPath(item.path, pol)) return 'skip';
     if (!DF.extractors.EXTRACTABLE.has(ext)) return 'meta';
+    if (U.typeOfExt(ext) === 'image' && !(DF.ocr && DF.ocr.enabled())) return 'meta'; // image text needs OCR
     if (pol.content === 'none') return 'meta';
     if (c.types.size && !c.types.has(U.typeOfExt(ext))) return 'meta';
     if (item.size != null && item.size > DF.settings.get().indexing.maxExtractBytes) return 'meta';

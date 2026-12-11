@@ -170,7 +170,7 @@
   function fill(rows, H) { while (rows.length < H) rows.push([]); return rows; }
 
   // ---------------- decode ----------------
-  async function decode(buf) {
+  async function decode(buf, opts = {}) {
     const { tags, le } = readIfd(buf);
     const t = (k, d) => (tags[k] ? tags[k][0] : d);
     const W = t(256), H = t(257);
@@ -183,7 +183,7 @@
     const tw = tiled ? t(322) : W, th = tiled ? t(323) : t(278, H);
     const offs = tiled ? tags[324] : tags[273], cnts = tiled ? tags[325] : tags[279];
     if (!offs) throw new Error('TIFF has no image data');
-    const scale = Math.max(1, Math.ceil(Math.sqrt((W * H) / MAX_PIXELS)));
+    const scale = Math.max(1, Math.ceil(Math.sqrt((W * H) / (opts.maxPixels || MAX_PIXELS))));
     const OW = Math.ceil(W / scale), OH = Math.ceil(H / scale);
     const out = new Uint8ClampedArray(OW * OH * 4).fill(255);
     const bilevel = bps === 1;
@@ -255,8 +255,8 @@
   }
 
   /** TIFF bytes → PNG Blob (for an <img>), plus the sizes. */
-  async function toPng(buf) {
-    const img = await decode(buf);
+  async function toPng(buf, opts) {
+    const img = await decode(buf, opts);
     const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
     c.getContext('2d').putImageData(new ImageData(img.rgba, img.width, img.height), 0, 0);
     const blob = await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Could not draw the TIFF'))), 'image/png'));

@@ -37,7 +37,7 @@
       return;
     }
     ctx.seen.add(path);
-    const sameLevel = existing && levelOf(existing) === level;
+    const sameLevel = existing && levelOf(existing) === level && !ocrPending(existing, level);
     if (existing && existing.status === 'active' && sameLevel && existing.size === item.size && existing.modified_at === item.modified_at && existing.extraction_method !== 'error') {
       job.stats.unchanged++; return;
     }
@@ -87,6 +87,9 @@
       notes.push({ type: 'document_updated', title: 'Document updated: ' + doc.name, message: doc.path, document_id: doc.id, source_id: source.id });
     }
   }
+
+  /** Read before OCR was available/enabled (scanned PDF, image): read again now that it is. */
+  const ocrPending = (d, level) => level === 'content' && DF.ocr && DF.ocr.enabled() && /no text layer — OCR (off|planned)|OCR off|OCR planned/.test(d.extraction_method || '');
 
   /** Index level a stored document was built with (older records: derived from the extraction method). */
   const levelOf = (d) => d.index_level || (d.extraction_method === 'metadata-only' ? 'meta' : 'content');

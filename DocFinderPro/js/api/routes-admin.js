@@ -255,11 +255,26 @@
       if (!input.value.scope || typeof input.value.scope !== 'object') throw err(400, 'indexing.scope must be an object');
       validScope(input.value.scope); input.value.scope = DF.scope.clean(input.value.scope);
     }
+    if (input.section === 'indexing' && input.value.ocr !== undefined) validOcr(input.value.ocr);
     if (input.section === 'branding' && input.value.logoUrl && !/^(data:image\/(png|jpeg|webp|gif|svg\+xml);base64,|(?![a-z]+:)[\w./ -]+\.(png|jpe?g|webp|gif|svg)$)/i.test(input.value.logoUrl)) throw err(400, 'logoUrl must be an image path inside the app folder (e.g. assets/img/logo.png) or a data:image URL');
     if (input.section === 'classification') input.value.knownDefaults = DF.DEFAULT_CONFIG.classification.categories.map(c => c.id);
     await DF.settings.save(input.section, input.value);
     await DF.audit.log('settings.update', Object.assign({ section: input.section }, keyChange ? { api_key: keyChange } : {}, input.section === 'ai' ? { provider: DF.settings.get().ai.runtime } : {}));
     return input.section === 'ai' ? maskKey(DF.settings.get().ai) : DF.settings.get()[input.section];
+  });
+  /** OCR settings: known keys, language codes, sane limits (OCR is CPU-heavy on the indexing PC). */
+  function validOcr(o) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) throw err(400, 'indexing.ocr must be an object');
+    const def = DF.DEFAULT_CONFIG.indexing.ocr;
+    for (const k of Object.keys(o)) if (!(k in def)) throw err(400, `Unknown setting indexing.ocr.${k}`);
+    if (o.enabled !== undefined && typeof o.enabled !== 'boolean') throw err(400, 'ocr.enabled must be true or false');
+    if (o.languages !== undefined && !(Array.isArray(o.languages) && o.languages.length >= 1 && o.languages.length <= 5 && o.languages.every(l => typeof l === 'string' && /^[a-z_]{3,12}$/.test(l)))) throw err(400, 'ocr.languages must list 1-5 language codes (e.g. eng, tha)');
+    const range = { maxPdfPages: [1, 500], renderDpi: [72, 600], maxMegapixels: [1, 60], minConfidence: [0, 100], timeoutSeconds: [10, 900] };
+    for (const [k, [lo, hi]] of Object.entries(range)) if (o[k] !== undefined && !(Number.isFinite(o[k]) && o[k] >= lo && o[k] <= hi)) throw err(400, `ocr.${k} must be ${lo}-${hi}`);
+  }
+  route('POST', '/admin/ocr/test', { perm: 'settings.manage' }, async () => {
+    if (!DF.ocr.enabled()) throw err(409, 'OCR is turned off (Admin → Settings → OCR)');
+    try { return await DF.ocr.test(); } catch (e) { throw err(503, 'OCR engine could not start: ' + e.message); }
   });
   const INTERNAL_URL = /^https?:\/\/(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|[\w-]+(:\d+)?(\/|$))/i;
   /** Validate AI settings: provider, endpoint per provider, mode, and the locked cloud data policy. */
@@ -306,9 +321,9 @@
       app: DF.APP, browser: navigator.userAgent, protocol: location.protocol, online: navigator.onLine,
       features: {
         fileSystemAccess: DF.localFolder.fsSupported, decompressionStream: DF.zip.supported, thaiSegmenter: DF.tokenizer.thaiSupported,
-        webCrypto: !!(crypto && crypto.subtle), indexedDB: 'indexedDB' in window, pdfjs: !!window.pdfjsLib, msal: !!window.msal
+        webCrypto: !!(crypto && crypto.subtle), indexedDB: 'indexedDB' in window, pdfjs: !!window.pdfjsLib, msal: !!window.msal, wasm: typeof WebAssembly === 'object', worker: typeof Worker === 'function'
       },
-      counts, storage, sources, ai: DF.ai.state(), indexing: DF.indexer.status(), search: Object.assign(DF.search.stats(), { probe_ms: searchMs }),
+      counts, storage, sources, ai: DF.ai.state(), ocr: DF.ocr.status(), indexing: DF.indexer.status(), search: Object.assign(DF.search.stats(), { probe_ms: searchMs }),
       memory: performance.memory ? { usedMB: Math.round(performance.memory.usedJSHeapSize / 1048576), limitMB: Math.round(performance.memory.jsHeapSizeLimit / 1048576) } : null,
       errors: DF.log.recent().filter(l => l.level !== 'info').slice(0, 30)
     };

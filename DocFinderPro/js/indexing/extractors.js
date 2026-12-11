@@ -101,6 +101,9 @@
     if (!window.pdfjsLib) throw new Error('PDF library not loaded');
     const maxPages = DF.settings.get().indexing.maxPdfPages;
     const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true, useSystemFonts: false }).promise;
+    let ocrOn = !!(DF.ocr && DF.ocr.enabled());
+    const ocrMax = ocrOn ? DF.ocr.config().maxPdfPages : 0;
+    const ocr = { pages: 0, withText: 0, skipped: 0, error: null };
     try {
       const pages = [];
       const n = Math.min(doc.numPages, maxPages);
@@ -109,7 +112,15 @@
         const tc = await page.getTextContent();
         let t = '';
         for (const it of tc.items) t += it.str + (it.hasEOL ? '\n' : ' ');
-        pages.push({ page: i, label: 'Page ' + i, text: t.replace(/[ \t]+/g, ' ').trim() });
+        t = t.replace(/[ \t]+/g, ' ').trim();
+        // scanned page (no text layer): OCR it
+        if (t.replace(/\s/g, '').length < 20 && ocrOn) {
+          if (ocr.pages < ocrMax) {
+            try { const r = await DF.ocr.pdfPage(page); ocr.pages++; if (r.text) { t = r.text; ocr.withText++; } }
+            catch (e) { ocr.error = e.message; if (/not installed|blocked|failed to start/.test(e.message)) ocrOn = false; }
+          } else ocr.skipped++;
+        }
+        pages.push({ page: i, label: 'Page ' + i, text: t });
         page.cleanup();
         if (i % 5 === 0) await U.yieldUI();
       }
@@ -120,7 +131,10 @@
       } catch (e) { /* metadata optional */ }
       meta.pageCount = doc.numPages;
       const text = pages.map(p => p.text).join('\n');
-      return { text, pages, meta, method: text.trim() ? 'pdf' : 'pdf (no text layer — OCR planned)' };
+      let method = 'pdf';
+      if (ocr.pages) method = `pdf + OCR (${ocr.pages} page${ocr.pages > 1 ? 's' : ''}${ocr.skipped ? `, ${ocr.skipped} more not OCR'd: limit` : ''})`;
+      else if (!text.trim()) method = ocr.error ? `pdf (no text layer — OCR failed: ${ocr.error})` : 'pdf (no text layer — OCR off)';
+      return { text, pages, meta, method };
     } finally { doc.destroy(); }
   }
 
@@ -139,7 +153,8 @@
   }
 
   /** File extensions whose text this module can extract. Others are indexed by metadata only, WITHOUT reading the file. */
-  const EXTRACTABLE = new Set(['pdf', 'docx', 'docm', 'xlsx', 'xlsm', 'pptx', 'dxf', 'txt', 'csv', 'md', 'log', 'json', 'xml', 'ini', 'cfg', 'tsv', 'html', 'htm']);
+  const EXTRACTABLE = new Set(['pdf', 'doc', 'docx', 'docm', 'xls', 'xlsx', 'xlsm', 'pptx', 'dxf', 'txt', 'csv', 'md', 'log', 'json', 'xml', 'ini', 'cfg', 'tsv', 'html', 'htm',
+    'png', 'jpg', 'jpeg', 'gif', 'bmp', 'tif', 'tiff', 'webp']); // images: OCR (when enabled)
 
   /** Extract from a File/Blob. Never throws: failures return method 'error'. */
   async function extract(file, name, opts = {}) {
@@ -152,6 +167,14 @@
       switch (ext) {
         case 'pdf': return await pdf(buf);
         case 'docx': case 'docm': return await docx(buf);
+        case 'doc': return DF.legacyOffice.doc(buf);
+        case 'xls': return DF.legacyOffice.xls(buf, opts);
+        case 'png': case 'jpg': case 'jpeg': case 'gif': case 'bmp': case 'tif': case 'tiff': case 'webp': {
+          if (!(DF.ocr && DF.ocr.enabled())) return { text: '', pages: null, meta: {}, method: 'metadata-only (OCR off)' };
+          const r = await DF.ocr.image(buf, ext);
+          const method = r.tooSmall ? 'image (too small for OCR)' : r.dropped ? `OCR (low confidence ${r.conf}%, text discarded)` : r.text ? `OCR (confidence ${r.conf}%)` : 'OCR (no text found)';
+          return { text: r.text, pages: null, meta: {}, method };
+        }
         case 'xlsx': case 'xlsm': return await xlsx(buf, opts);
         case 'pptx': return await pptx(buf);
         case 'dxf': return dxf(buf);
@@ -161,7 +184,7 @@
           return { text: stripTags(decodeText(new Uint8Array(buf)).replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')), pages: null, meta: {}, method: 'html' };
         default: {
           const t = DF.util.typeOfExt(ext);
-          const why = t === 'image' ? 'metadata-only (OCR planned)' : t === 'cad' ? 'metadata-only (CAD metadata planned)' : 'metadata-only (unsupported format)';
+          const why = t === 'cad' ? 'metadata-only (CAD metadata planned)' : 'metadata-only (unsupported format)';
           return { text: '', pages: null, meta: {}, method: why };
         }
       }

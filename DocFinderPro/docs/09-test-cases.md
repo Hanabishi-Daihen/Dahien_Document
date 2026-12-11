@@ -138,3 +138,14 @@ Mock ของ OpenAI-compatible, Anthropic, Gemini และ Ollama (Playwright
 * Preview: PNG, JPEG, and TIFF (CCITT Group 4 scan) converted in the page; Fit / 100% / rotate; size shown
 * Scope window shows "File types to sync"; unknown types rejected (400)
 * TIFF decoder also checked against Pillow output: uncompressed, PackBits, LZW (+predictor), Deflate, G3, G4; bilevel / grey / palette / RGB / RGBA; A0 scan 14000×9900 G4 decoded in ~1.7 s at 1/3 size
+
+## 22. Legacy .doc / .xls readers and OCR of scanned files (automated, §22)
+* Fixtures: .doc/.xls converted by LibreOffice from python-docx/openpyxl files (Thai text, table, header, formula, 2,500 long shared strings spanning CONTINUE records); scans drawn with a Thai font by Pillow (PNG, CCITT G4 TIFF, 2-page image-only PDF)
+* .doc: text, Thai, table cells, title/author from SummaryInformation; preview shows extracted text
+* .xls: every sheet, Thai, formula cached values, SST across CONTINUE; preview is a table per sheet
+* OCR off: images indexed by name only; scanned PDF reports "no text layer — OCR off"; scan text not found
+* OCR card: installed languages listed, Test engine starts the engine, saving keeps the other indexing settings
+* OCR on: next sync re-reads images and scanned PDFs; English + Thai text in PNG, G4 TIFF and both PDF pages searchable; a picture without text adds no text; unchanged scans are not OCR'd again
+* Invalid OCR settings rejected (bad language code, out-of-range number, unknown key); missing language pack gives a clear error
+* Reader robustness (scratch test): 800 truncated/corrupted .doc/.xls files end in a clear error, none hangs
+

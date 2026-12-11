@@ -777,6 +777,125 @@ Image.new('RGB', (300, 180), (200, 60, 20)).save(d + '/Site_Photo.jpg', quality=
   check('unknown file types are rejected', !badFt.ok && /video/.test(badFt.error), badFt);
   await setFileTypes([]);
 
+  console.log('22. Legacy Word/Excel 97–2003 readers and OCR of scanned files');
+  await setFileTypes(['pdf', 'word', 'excel', 'image']);
+  const setOcr = (o) => page.evaluate(async (o) => { const v = JSON.parse(JSON.stringify(DF.settings.get().indexing)); v.ocr = Object.assign(v.ocr, o); return DF.api.put('/admin/settings/indexing', { value: v }); }, o);
+  const ocrDefault = await page.evaluate(() => DF.settings.get().indexing.ocr);
+  check('OCR is on by default with Thai and English', ocrDefault.enabled === true && ocrDefault.languages.includes('tha') && ocrDefault.languages.includes('eng'), ocrDefault);
+  // fixtures: .doc/.xls via LibreOffice from python-docx/openpyxl files; scans via Pillow with a Thai font
+  const legDir = path.join(samples, 'Legacy'), scanDir = path.join(samples, 'Scans');
+  fs.mkdirSync(legDir, { recursive: true }); fs.mkdirSync(scanDir, { recursive: true });
+  let haveLegacy = true, haveScans = true;
+  try {
+    execFileSync('python3', ['-c', `
+import sys, docx, openpyxl
+d = sys.argv[1]
+doc = docx.Document(); doc.core_properties.title = 'Legacy Panel Spec'; doc.core_properties.author = 'Napat Writer'
+doc.add_paragraph('Legacy busbar torque specification ZQ-8812 แรงบิดบัสบาร์ทองแดง')
+t = doc.add_table(rows=1, cols=2); t.cell(0, 0).text = 'Bolt M10'; t.cell(0, 1).text = '45 Nm'
+doc.save(d + '/Legacy_Panel_Spec.docx')
+wb = openpyxl.Workbook(); ws = wb.active; ws.title = 'Cables'
+ws.append(['Cable', 'From', 'To', 'Length']); ws.append(['CABLE-XK77', 'MDB-1', 'สายป้อนตู้ย่อย', 12.5])
+ws['E2'] = '=D2*2'
+s2 = wb.create_sheet('ข้อมูล')
+for i in range(2500): s2.append(['Long shared string row %d ข้อความยาวสำหรับทดสอบ %d' % (i, i * 3), i])
+wb.properties.title = 'Legacy Cable Schedule'; wb.properties.creator = 'Somchai Test'
+wb.save(d + '/Legacy_Cable_Schedule.xlsx')
+`, legDir]);
+    for (const f of ['Legacy_Panel_Spec.docx', 'Legacy_Cable_Schedule.xlsx']) {
+      execFileSync('soffice', ['--headless', '--convert-to', f.endsWith('docx') ? 'doc' : 'xls', '--outdir', legDir, path.join(legDir, f)], { stdio: 'ignore', timeout: 120000 });
+      fs.unlinkSync(path.join(legDir, f));
+    }
+    haveLegacy = fs.existsSync(path.join(legDir, 'Legacy_Panel_Spec.doc')) && fs.existsSync(path.join(legDir, 'Legacy_Cable_Schedule.xls'));
+  } catch (e) { haveLegacy = false; }
+  if (!haveLegacy) console.log('  (python-docx/openpyxl or LibreOffice not installed: .doc/.xls fixtures skipped)');
+  try {
+    execFileSync('python3', ['-c', `
+import sys, glob
+from PIL import Image, ImageDraw, ImageFont
+d = sys.argv[1]
+fp = (glob.glob('/usr/share/fonts/**/Loma.otf', recursive=True) + glob.glob('/usr/share/fonts/**/*Thai*.ttf', recursive=True))[0]
+f = ImageFont.truetype(fp, 40)
+def page(lines, size=(1600, 500), mode='L'):
+    im = Image.new(mode, size, 255 if mode == 'L' else 1); g = ImageDraw.Draw(im)
+    for i, l in enumerate(lines): g.text((60, 60 + i * 90), l, font=f, fill=0)
+    return im
+page(['NAMEPLATE SERIAL QX4471', 'ตู้ควบคุมมอเตอร์ อาคารผลิต']).save(d + '/Nameplate_Scan.png')
+page(['INSPECTION REPORT ZK5521', 'PASSED HIGH VOLTAGE TEST'], (2000, 600), '1').save(d + '/Inspection_Scan.tif', compression='group4')
+p1 = page(['SCANNED PDF PAGE ONE MV9031'], (1700, 2200)).convert('RGB'); p2 = page(['PAGE TWO WR6620'], (1700, 2200)).convert('RGB')
+p1.save(d + '/Scanned_Report.pdf', save_all=True, append_images=[p2], resolution=200)
+`, scanDir]);
+  } catch (e) { haveScans = false; console.log('  (Pillow or a Thai font not installed: scan fixtures skipped)'); }
+
+  // 1) OCR off: images are name-only, the scanned PDF has no text
+  await setOcr({ enabled: false });
+  await page.goto(base + '#/sources'); await page.waitForSelector('[data-snap]', { state: 'attached' });
+  await page.setInputFiles('[data-snap]', samples); await page.waitForTimeout(300); await waitIdle();
+  const docBy = async (name) => { const r = (await search(name.replace(/\.\w+$/, '').replace(/_/g, ' '), {}, { pageSize: 50 })).items.find(i => i.name === name); return r ? (await api('GET', `/documents/${r.id}`)).data : null; };
+  if (haveLegacy) {
+    const ld = await docBy('Legacy_Panel_Spec.doc');
+    check('.doc (Word 97–2003) text is read', ld && /doc \(Word 97/.test(ld.extraction_method), ld && ld.extraction_method);
+    check('.doc words are searchable', (await search('ZQ-8812')).items.some(i => i.name === 'Legacy_Panel_Spec.doc'));
+    check('.doc Thai words are searchable', (await search('แรงบิดบัสบาร์')).items.some(i => i.name === 'Legacy_Panel_Spec.doc'));
+    check('.doc title and author come from the file properties', ld.title === 'Legacy Panel Spec' && ld.owner === 'Napat Writer', { title: ld.title, owner: ld.owner });
+    const pvd = (await api('GET', `/documents/${ld.id}/preview`)).data;
+    check('.doc preview shows the extracted text with the table', pvd.kind === 'text' && /ZQ-8812/.test(pvd.text) && /Bolt M10\t45 Nm/.test(pvd.text), pvd);
+    const lx = await docBy('Legacy_Cable_Schedule.xls');
+    check('.xls (Excel 97–2003) cells are read', lx && /xls \(Excel 97/.test(lx.extraction_method), lx && lx.extraction_method);
+    check('.xls cells are searchable (text, Thai, long shared strings)', (await search('CABLE-XK77')).items.some(i => i.name === 'Legacy_Cable_Schedule.xls') && (await search('สายป้อนตู้ย่อย')).items.some(i => i.name === 'Legacy_Cable_Schedule.xls') && (await search('7497')).items.some(i => i.name === 'Legacy_Cable_Schedule.xls'));
+    const pvx22 = (await api('GET', `/documents/${lx.id}/preview`)).data;
+    check('.xls preview is a table per sheet (formula values shown)', pvx22.kind === 'table' && pvx22.tables.map(t => t.name).join('|') === 'Cables|ข้อมูล' && JSON.stringify(pvx22.tables[0].rows[1]) === JSON.stringify(['CABLE-XK77', 'MDB-1', 'สายป้อนตู้ย่อย', '12.5', '25']), pvx22.tables && pvx22.tables[0]);
+  }
+  if (haveScans) {
+    const sp = await docBy('Scanned_Report.pdf');
+    check('OCR off: scanned PDF says it has no text layer', sp && /no text layer — OCR off/.test(sp.extraction_method), sp && sp.extraction_method);
+    const ni = await docBy('Nameplate_Scan.png');
+    check('OCR off: images are indexed by name only', ni && ni.index_level === 'meta', ni && [ni.index_level, ni.extraction_method]);
+    check('OCR off: scan text is not searchable', !(await search('QX4471')).items.length);
+
+    // 2) OCR on (from the Admin settings card): the next sync reads the scans again
+    await page.goto(base + '#/admin?tab=settings'); await page.waitForSelector('[data-ocr] #ocr-enabled');
+    check('OCR card lists the installed languages', await page.evaluate(() => Array.from(document.querySelectorAll('[data-ocr] [name=ocrLang]')).map(i => i.value).join(',')) === 'eng,tha');
+    await page.check('[data-ocr] #ocr-enabled'); await page.click('[data-ocr] [data-ocrsave]');
+    await page.waitForFunction(() => DF.settings.get().indexing.ocr.enabled === true);
+    await page.click('[data-ocr] [data-ocrtest]');
+    await page.waitForSelector('[data-ocr] [data-ocrstatus] .text-success', { timeout: 60000 });
+    check('Test engine starts the offline OCR engine', /OCR engine ready \(eng, tha\)/.test(await page.textContent('[data-ocr] [data-ocrstatus]')));
+    await page.locator('[data-ocr]').scrollIntoViewIfNeeded(); await shot('ocr-settings');
+    const scopeAfter = await page.evaluate(() => DF.settings.get().indexing.scope.fileTypes);
+    check('saving the OCR card keeps the other indexing settings', JSON.stringify(scopeAfter) === JSON.stringify(['pdf', 'word', 'excel', 'image']), scopeAfter);
+    await page.goto(base + '#/sources'); await page.waitForSelector('[data-snap]', { state: 'attached' });
+    const t22 = Date.now();
+    await page.setInputFiles('[data-snap]', samples); await page.waitForTimeout(300);
+    await page.waitForFunction(() => !DF.indexer.status().running && !DF.indexer.status().queued.length, null, { timeout: 300000 });
+    console.log(`    (sync with OCR took ${((Date.now() - t22) / 1000).toFixed(1)} s)`);
+    const ni2 = await docBy('Nameplate_Scan.png');
+    check('OCR on: image text is read', ni2.index_level === 'content' && /^OCR \(confidence \d+%\)$/.test(ni2.extraction_method), [ni2.index_level, ni2.extraction_method]);
+    check('OCR: English text in a PNG scan is searchable', (await search('QX4471')).items.some(i => i.name === 'Nameplate_Scan.png'));
+    check('OCR: Thai text in a PNG scan is searchable', (await search('ตู้ควบคุมมอเตอร์')).items.some(i => i.name === 'Nameplate_Scan.png'));
+    check('OCR: CCITT G4 TIFF scan is searchable', (await search('ZK5521')).items.some(i => i.name === 'Inspection_Scan.tif'));
+    const sp2 = await docBy('Scanned_Report.pdf');
+    check('OCR: scanned PDF pages are read again after OCR is turned on', /pdf \+ OCR \(2 pages\)/.test(sp2.extraction_method), sp2.extraction_method);
+    check('OCR: both scanned PDF pages are searchable', (await search('MV9031')).items.some(i => i.name === 'Scanned_Report.pdf') && (await search('WR6620')).items.some(i => i.name === 'Scanned_Report.pdf'));
+    const blank = await docBy('Panel_Photo.png');
+    check('OCR: a picture without text adds no text', blank && /OCR \((no text found|low confidence)/.test(blank.extraction_method) && !blank.content_chars, blank && [blank.extraction_method, blank.content_chars]);
+    await page.goto(base + `#/document/${sp2.id}`); await page.waitForSelector('.df-card');
+    check('document page shows the OCR extraction method', /pdf \+ OCR \(2 pages\)/.test(await page.textContent('body')));
+    // 3) unchanged scans are not OCR'd again
+    await page.goto(base + '#/sources'); await page.waitForSelector('[data-snap]', { state: 'attached' });
+    await page.setInputFiles('[data-snap]', samples); await page.waitForTimeout(300); await waitIdle();
+    const j22 = (await api('GET', '/admin/indexing/status')).data.jobs[0];
+    check('next sync: unchanged scans are skipped (no new OCR)', j22.stats.updated === 0 && j22.stats.new === 0, j22.stats);
+  }
+  const bad1 = await setOcr({ languages: ['eng; rm -rf'] });
+  const bad2 = await setOcr({ maxPdfPages: 0 });
+  const bad3 = await page.evaluate(async () => { const v = JSON.parse(JSON.stringify(DF.settings.get().indexing)); v.ocr.engine = 'cloud'; return DF.api.put('/admin/settings/indexing', { value: v }); });
+  check('invalid OCR settings are rejected', !bad1.ok && !bad2.ok && !bad3.ok && /languages/.test(bad1.error) && /maxPdfPages/.test(bad2.error) && /ocr\.engine/.test(bad3.error), [bad1.error, bad2.error, bad3.error]);
+  const missing = await page.evaluate(async () => { const v = JSON.parse(JSON.stringify(DF.settings.get().indexing)); v.ocr.languages = ['jpn']; await DF.api.put('/admin/settings/indexing', { value: v }); const r = await DF.api.request('POST', '/admin/ocr/test'); v.ocr.languages = ['eng', 'tha']; await DF.api.put('/admin/settings/indexing', { value: v }); return r; });
+  check('a language pack that is not installed gives a clear error', !missing.ok && /OCR language "jpn" is not installed/.test(missing.error), missing);
+  for (let i = errors.length - 1; i >= 0; i--) if (/tesseract\/lang\/jpn\.js/.test(errors[i])) errors.splice(i, 1);
+  await setFileTypes([]);
+
   check('no uncaught page errors', errors.filter(e => !/favicon|ERR_FILE_NOT_FOUND|localhost:9|ERR_UNSAFE_PORT/.test(e)).length === 0, errors);
   await browser.close();
   console.log(`\n${passed} passed, ${failed} failed`);

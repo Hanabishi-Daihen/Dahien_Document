@@ -162,6 +162,7 @@
     }
     if (d.file_type === 'pdf') return { kind: 'pdf', url: URL.createObjectURL(new Blob([file], { type: 'application/pdf' })) };
     if (d.file_type === 'image') return imagePreview(d, file);
+    if (d.ext === 'xls') { const x = DF.legacyOffice.xls(await file.arrayBuffer(), { tables: true, maxRows: 300 }); return { kind: 'table', tables: x.tables }; }
     if (['xlsx', 'xlsm'].includes(d.ext)) { const x = await DF.extractors.xlsx(await file.arrayBuffer(), { tables: true, maxRows: 300 }); return { kind: 'table', tables: x.tables }; }
     if (d.ext === 'csv') {
       const t = DF.extractors.decodeText(new Uint8Array(await file.slice(0, 500000).arrayBuffer()));

@@ -28,12 +28,12 @@ Dashboard · Global Search (Exact / Full-text BM25 / Metadata / Freshness) · Ad
 ## โครงสร้าง
 ```
 index.html            จุดเริ่มต้น
-assets/css, vendor/   Bootstrap 5, Icons, pdf.js, MSAL (offline)
+assets/css, vendor/   Bootstrap 5, Icons, pdf.js, MSAL, Tesseract OCR (offline)
 js/core               config, util, logger/events/settings, IndexedDB
 js/security           authentication, authorization, audit
 js/services           notifications
 js/connectors         local/network folder, snapshot, SharePoint/OneDrive
-js/indexing           extractors, zip, metadata rules, indexer
+js/indexing           extractors, .doc/.xls (97–2003), OCR, TIFF, zip, metadata rules, indexer
 js/search             Thai/English tokenizer, search engine
 js/ai                 runtime adapters, orchestrator, RAG (optional)
 js/api                internal REST API /api/v1

@@ -60,6 +60,7 @@ Permission: `search`, `preview`, `download`, `ai.use`, `sources.view`, `indexing
 | GET | `/admin/backup` · POST `/admin/restore` | admin | `backup` | |
 | GET | `/ai/status` | auth | | status, provider, cloud, default_mode, allow_agent, cloud_blocked_categories (ไม่มี key) |
 | POST | `/ai/health-check` | health.view | | |
+| POST | `/admin/ocr/test` | settings.manage | | เริ่ม OCR engine ตามภาษาที่ตั้งไว้ → `{ok, ms, languages}`; 409 ถ้าปิด OCR, 503 ถ้า engine/ภาษาไม่พร้อม |
 | POST | `/ai/chat` | ai.use | `message, conversation_id?, document_ids?, mode? (llm\|agent)` | answer + citations (verified flag), `mode`, `steps` (Agent), `blocked` (จำนวนเอกสารที่นโยบาย cloud กันไว้) · Agent ปิดโดย admin → 403 |
 | POST | `/ai/summarize` | ai.use | `document_id` | 403 ถ้าเอกสารถูกนโยบาย cloud กัน (เช่น Design Sheet) |
 | GET | `/ai/conversations[/{id}]` | ai.use (เจ้าของเท่านั้น) | | |

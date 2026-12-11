@@ -6,7 +6,7 @@
 |---|---|
 | โปรแกรม .exe ติดตั้งบนเครื่อง | ไฟล์ `index.html` + โฟลเดอร์ `assets/` และ `js/` เปิดใน Microsoft Edge / Google Chrome |
 | ต้องติดตั้ง Runtime | **ไม่ต้องติดตั้งอะไรเพิ่ม**: ไม่มี .exe, ไม่ใช้ Windows PowerShell, ไม่มี Database Server, ไม่ใช้ Cloud |
-| — | ไลบรารีทั้งหมดอยู่ในโฟลเดอร์ (Bootstrap 5, Bootstrap Icons, pdf.js, MSAL) จึงใช้งานได้โดยไม่ต้องต่ออินเทอร์เน็ต |
+| — | ไลบรารีทั้งหมดอยู่ในโฟลเดอร์ (Bootstrap 5, Bootstrap Icons, pdf.js, MSAL, Tesseract OCR) จึงใช้งานได้โดยไม่ต้องต่ออินเทอร์เน็ต |
 
 ## 2. ภาพรวม (Centralized Modular Monolith ภายใน Browser)
 
@@ -75,8 +75,8 @@ flowchart LR
 | Authentication อยู่ฝั่ง client | Login/RBAC เป็นการควบคุมภายในแอป ไม่ใช่ขอบเขตความปลอดภัยแบบ server | ขอบเขตจริงของ "เนื้อหาไฟล์" = สิทธิ์ Windows/SMB/M365 ของผู้ใช้ (browser อ่านได้เฉพาะไฟล์ที่ผู้ใช้มีสิทธิ์) ถ้าต้องการ AD/SSO ต้องใช้ Backend (Phase 2) |
 | Browser เรียก LLM ได้โดยตรงเมื่อเปิด AI | ขัดกับข้อกำหนด "Browser ห้ามเชื่อม LLM Runtime โดยตรง" | ใน HTML edition ผ่าน `AI Orchestrator` เท่านั้น และปิดไว้เป็นค่าเริ่มต้น — **แนะนำ**: เปิด AI ใน Phase 3 พร้อม Backend gateway บน Master PC |
 | เปิดจาก `file://` | SharePoint/OneDrive sign-in (MSAL) ใช้ไม่ได้ | Host โฟลเดอร์บน web server ภายใน (เช่น IIS ที่เป็น Windows feature) — ดู `06-deployment-guide.md` |
-| Web Worker ใช้ไม่ได้จาก `file://` | Indexing ทำงานบน main thread (yield เป็นช่วง ๆ) | เมื่อ host บน http ย้าย extractor ไป Worker ได้ |
-| OCR / CAD metadata | ภาพและ DWG index เฉพาะ metadata (DXF อ่านข้อความได้) | Phase 3: OCR (Tesseract ภาษาไทย) บน Master PC |
+| Web Worker จากไฟล์ใช้ไม่ได้จาก `file://` | Indexing ทำงานบน main thread (yield เป็นช่วง ๆ); OCR ใช้ Worker ที่สร้างจาก Blob (CSP `worker-src blob:`, `'wasm-unsafe-eval'`) | เมื่อ host บน http ย้าย extractor อื่นไป Worker ได้ |
+| OCR / CAD metadata | ✅ OCR (Tesseract ไทย+อังกฤษ, offline) อ่านรูปภาพ/TIFF/PDF สแกนบนเครื่อง Indexing; DWG ยัง index เฉพาะ metadata (DXF อ่านข้อความได้) | ปรับที่ Admin → Settings → OCR |
 | วันที่สร้างไฟล์ local | Browser อ่าน created date ของไฟล์ไม่ได้ | ใช้ค่าจาก metadata Office/PDF, หรือ Graph (SharePoint) |
 
 ## 4.1 Shared Workspace (หลายเครื่องใช้ index เดียวกัน)
